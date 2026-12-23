@@ -1,0 +1,1207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Goods arrived and orders</title>
+<style>
+:root { --ink:#1d2320; --soft:#5b655f; --line:#cfd6d1; --bg:#f3f5f3; --card:#fff; --go:#1f6b45; --stop:#a32020; --stopbg:#fdeeee; --ask:#7a4d00; --askbg:#fff5e0; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding-bottom:130px; }
+header { background:var(--go); color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+header h1 { font-size:19px; margin:0; }
+header button { background:transparent; color:#fff; border:1px solid #ffffff90; min-height:40px; }
+main { max-width:620px; margin:0 auto; padding:12px; }
+fieldset { border:0; margin:0; padding:0; min-width:0; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; margin-bottom:12px; }
+.card h2 { font-size:17px; margin:0 0 10px; }
+label.f { display:block; font-size:14px; color:var(--soft); margin-bottom:10px; }
+input,select { font:inherit; color:var(--ink); width:100%; min-height:46px; padding:8px 10px; border:1px solid #98a39c; border-radius:6px; background:#fff; margin-top:3px; }
+input[type=checkbox] { width:24px; height:24px; min-height:0; margin:0; flex:none; }
+button { font:inherit; min-height:46px; padding:8px 14px; border-radius:6px; border:1px solid #98a39c; background:#fff; color:var(--ink); cursor:pointer; }
+button.on, button.main { background:var(--go); border-color:var(--go); color:#fff; }
+button:disabled { opacity:.55; }
+button.link, .row > button.link { flex:none; border:0; background:none; text-decoration:underline; padding:4px 0; min-height:40px; color:var(--ink); }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.row > button { flex:1 1 auto; }
+.between { justify-content:space-between; }
+.tick { display:flex; gap:10px; align-items:flex-start; padding:8px 0; }
+.list button { display:block; width:100%; text-align:left; margin-bottom:6px; }
+.item { border-top:1px solid var(--line); padding:12px 0; }
+.item:first-of-type { border-top:0; }
+.item b { display:block; overflow-wrap:anywhere; }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; margin-top:8px; }
+.soft { color:var(--soft); font-size:14px; }
+.msg { border-radius:6px; padding:8px 10px; margin:6px 0; font-size:15px; }
+.stop { background:var(--stopbg); color:var(--stop); }
+.ask { background:var(--askbg); color:var(--ask); }
+.note { background:#eef3f0; }
+.practice { background:#fff5e0; text-align:center; font-size:14px; padding:6px 12px; }
+.photos { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0; }
+.photos figure { margin:0; width:92px; }
+.photos img { width:92px; height:92px; object-fit:cover; border:1px solid var(--line); border-radius:6px; display:block; }
+.bar { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--line); padding:10px 12px calc(10px + env(safe-area-inset-bottom)); }
+.bar > div { max-width:596px; margin:0 auto; }
+.bar .main { width:100%; margin-top:8px; }
+.num { font-variant-numeric:tabular-nums; }
+nav { display:flex; gap:6px; max-width:620px; margin:0 auto; padding:10px 12px 0; }
+nav button { flex:1 1 0; padding:6px 4px; }
+.chip { display:block; margin:8px auto 0; border-radius:23px; background:#e4efe8; border-color:var(--go); }
+.chip[hidden] { display:none; }
+.submitbar { border:2px solid var(--go); border-radius:8px; background:#fff; padding:14px; margin:28px 0 12px; }
+.submitbar .main { width:100%; margin-top:10px; }
+textarea { font:inherit; width:100%; min-height:220px; padding:10px; border:1px solid #98a39c; border-radius:6px; }
+:focus-visible { outline:3px solid #2b7fd0; outline-offset:1px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="config.js"></script>
+
+<script id="core">
+/* Rules and the practice back end. No page code here, so tests.mjs runs exactly this text. */
+var Core = (function () {
+  "use strict";
+  var TOLERANCE_AED = 1.00;       // typed total against the items; owner to confirm
+  var REFUSE_TIMES = 10;          // typed total this many times out is refused
+  var PRICE_TIMES = 3;            // price over 3x, or under a third, of the usual
+  var SMALL_PCT = 5, SMALL_AED = 20;   // differences up to either of these do not need the owner
+  var REASONS = [["short","Short"],["damaged","Damaged"],["wrong_item","Wrong item"],["expired","Expired"],["price","Price too high"],["other","Other"]];
+
+  var BRANCHES = { KHD: "Al Khalidiya", MBZ: "MBZ" };
+
+  // ---- numbers. Quantities have up to 4 decimals and money 2, as in the tables.
+  function parseNum(text, decimals) {
+    var s = String(text == null ? "" : text).trim()
+      .replace(/[\u0660-\u0669]/g, function (c) { return c.charCodeAt(0) - 0x660; }).replace(/\u066B/g, ".");
+    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, "");
+    if (!/^(\d+\.?\d*|\.\d+)$/.test(s)) return null;
+    if ((s.split(".")[1] || "").replace(/0+$/, "").length > decimals) return null;
+    var n = Number(s);
+    return n < 1e9 ? n : null;
+  }
+  function cents(n) { return Math.round((n || 0) * 100); }
+  function lineCents(qty, price) { return Math.round(Math.round(qty * 1e4) * cents(price) / 1e4); }
+  function taxCents(lineC, rate) { return Math.round(lineC * Math.round((rate || 0) * 100) / 1e4); }
+  // The one total formula: items - discount + fees + tax + charges. Tax is per line, before the discount.
+  function totals(lines, extra) {
+    var sub = 0, tax = 0;
+    lines.forEach(function (l) { var c = lineCents(l.invoice_qty || 0, l.invoice_price || 0); sub += c; tax += taxCents(c, l.tax_rate); });
+    extra = extra || {};
+    return { sub_total: sub / 100, tax_total: tax / 100,
+      calc_total: (sub - cents(extra.discount) + cents(extra.fees) + tax + cents(extra.additional_charges)) / 100 };
+  }
+  function money(n) { return (n < 0 ? "-" : "") + Math.abs(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+  function qtyText(n) { return String(+Number(n).toFixed(4)); }
+  function sizeText(base, unit) {
+    if (unit === "pc") return qtyText(base) + (base === 1 ? " piece" : " pieces");
+    var big = unit === "g" ? " kg" : " litre", small = unit === "g" ? " g" : " ml";
+    return base >= 1000 ? qtyText(base / 1000) + big : qtyText(base) + small;
+  }
+  function docKey(s) { return String(s || "").normalize("NFKC").replace(/[\s\-\u2010-\u2015\u2212]/g, "").toLowerCase(); }
+  function linesKey(lines) {
+    return lines.map(function (l) { return [l.pack_id, qtyText(l.invoice_qty), money(l.invoice_price)].join("|"); }).sort().join(";");
+  }
+  function dubaiToday(offsetDays) {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai", year: "numeric", month: "2-digit", day: "2-digit" })
+      .format(new Date(Date.now() + (offsetDays || 0) * 864e5));
+  }
+  function uuid() {
+    if (crypto.randomUUID) return crypto.randomUUID();       // missing when a phone opens a plain http address
+    var b = crypto.getRandomValues(new Uint8Array(16)); b[6] = b[6] & 15 | 64; b[8] = b[8] & 63 | 128;
+    var h = Array.from(b, function (x) { return x.toString(16).padStart(2, "0"); }).join("");
+    return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join("-");
+  }
+  function addDays(iso, days) { var d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); }
+  function dateText(iso) { return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(new Date(iso + "T00:00:00Z")).replace(/,/g, ""); }
+  function dayOf(stamp) { return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(stamp)); }
+  function far(price, usual) { return price > usual * PRICE_TIMES || price < usual / PRICE_TIMES; }
+  function median(a) { a = a.slice().sort(function (x, y) { return x - y; }); var m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
+
+  function newForm() {
+    return { client_key: uuid(), supplier_id: null, order_id: null, photos: [], document_pending: false,
+      document_number: "", document_date: "", invoice_total: "", paid: false, discount: "", fees: "", additional_charges: "",
+      lines: [], confirms: {} };
+  }
+
+  // The typed total against the items. Used when a delivery is saved and when its paper is added later.
+  function totalCheck(typed, calc) {
+    if (Math.abs(cents(typed) - cents(calc)) <= cents(TOLERANCE_AED)) return null;
+    var text = "The paper says " + money(typed) + " but the items add up to " + money(calc) + ".";
+    if (typed > calc * REFUSE_TIMES || calc > typed * REFUSE_TIMES) return { stop: text + " This is too far out to save. Check the total, the quantities and the prices." };
+    return { id: "total:" + cents(typed) + ":" + cents(calc), text: text, tick: "I checked: the paper really says " + money(typed), forOwner: "total " + money(typed) + " against items " + money(calc) };
+  }
+
+  /* The checks. ctx: { today, supplier, packs:{id:pack}, facts:{pack_id:{usual}}, sameDay:[deliveries], order }
+     Returns stops (cannot be saved), asks (need a tick), per-line messages, totals, and the record to save. */
+  function check(form, ctx) {
+    var stops = [], asks = [], lineMsgs = [], lines = [], toOwner = [], notes = [];
+    function stop(t) { stops.push(t); }
+    function ask(id, text, tick, forOwner) {
+      asks.push({ id: id, text: text, tick: tick, done: !!form.confirms[id] });
+      if (forOwner) toOwner.push(forOwner);
+    }
+    if (!ctx.supplier) stop("Choose the supplier.");
+    if (!form.photos.length && !form.document_pending) stop("Take a photo of the paper, or tick \"Paper not with me\".");
+    var number = String(form.document_number || "").trim();
+    if (!number && !form.document_pending) stop("Type the document number.");
+    if (number && !docKey(number)) stop("The document number needs at least one letter or number.");
+    if (!form.document_date) stop("Choose the invoice date.");
+    else if (form.document_date > ctx.today) stop("The invoice date is in the future.");
+    var extra = {}, extraOk = true;
+    [["discount", "Discount"], ["fees", "Delivery fee"], ["additional_charges", "Other charges"]].forEach(function (f) {
+      extra[f[0]] = String(form[f[0]] || "").trim() === "" ? 0 : parseNum(form[f[0]], 2);
+      if (extra[f[0]] === null) { extraOk = false; stop(f[1] + " is not a clear amount (numbers only, up to 2 decimals)."); }
+    });
+    if (!form.lines.length) stop("Add at least one item.");
+
+    var over = [], orderSum = {};
+    form.lines.forEach(function (l) {
+      var p = ctx.packs[l.pack_id], name = p.name, size = sizeText(l.pack_base_qty, p.base_unit), msgs = [], reasons = [], big = false;
+      function lstop(t) { msgs.push({ kind: "stop", text: t }); stop(name + ": " + t); }
+      var iq = parseNum(l.invoice_qty, 4), rq = parseNum(l.received_qty, 4), pr = parseNum(l.price, 2);
+      if (iq === null) lstop("type the quantity on the paper.");
+      if (rq === null) lstop("type the quantity received (0 if none came).");
+      if (pr === null) lstop("type the price for one pack of " + size + " (up to 2 decimals).");
+      if (iq === 0 && rq === 0) lstop("both quantities are 0. Remove the item if it did not come.");
+      if (l.tax_rate === "" || l.tax_rate == null) lstop("choose the tax.");
+      if (iq !== null && rq !== null && iq !== rq) {
+        var d = Math.abs(iq - rq), v = d * (pr || 0);
+        reasons.push(qtyText(d) + (rq < iq ? " short" : " more than the paper"));
+        msgs.push({ kind: "note", text: (rq < iq ? qtyText(d) + " less received than on the paper." : qtyText(d) + " more received than on the paper.") });
+        if (v > SMALL_AED && (iq === 0 || d / iq * 100 > SMALL_PCT)) big = true;
+      }
+      var changed = pr !== null && l.expected_price != null && cents(pr) !== cents(l.expected_price) && !ctx.supplier.catch_all;
+      if (changed) {
+        var pd = Math.abs(pr - l.expected_price);
+        msgs.push({ kind: "note", text: "Price was " + money(l.expected_price) + ", now " + money(pr) + "." });
+        reasons.push("price " + money(l.expected_price) + " to " + money(pr));
+        if (pd * (iq || 0) > SMALL_AED && (l.expected_price === 0 || pd / l.expected_price * 100 > SMALL_PCT)) {
+          big = true;
+          if (!l.price_answer) lstop("is this the new price from now on, or one time only?");
+        }
+      }
+      if (pr !== null && ctx.supplier && !ctx.supplier.catch_all) {
+        var fact = ctx.facts[l.pack_id], sig = l.pack_id + ":" + l.pack_base_qty + ":" + cents(pr);
+        if (!fact) lstop("still checking the usual price. Wait a moment.");
+        else if (!fact.usual) {
+          ask("first:" + sig, name + ": there is no earlier price to compare with. You typed " + money(pr) + " for one pack of " + size + ".",
+            "Yes, " + money(pr) + " is for one pack of " + size);
+          msgs.push({ kind: "ask", text: "No earlier price to compare. Is " + money(pr) + " for one pack of " + size + "?" });
+        } else {
+          var usual = fact.usual.base_price * l.pack_base_qty;
+          if (far(pr, usual)) {
+            var t = "the usual price for a pack of " + size + " is about " + money(usual) + ". You typed " + money(pr) + ".";
+            ask("price:" + sig, name + ": " + t, "I checked the paper: " + money(pr) + " is for one pack of " + size,
+              name + " price " + money(pr) + " against usual " + money(usual));
+            msgs.push({ kind: "ask", text: "Check the price: " + t });
+            reasons.push("price far from usual " + money(usual)); big = true;
+          }
+        }
+      }
+      var credit = null;
+      if (l.owes) {
+        credit = parseNum(l.credit_expected, 2);
+        if (!credit) lstop("type how much the supplier owes us.");
+        else if (iq !== null && pr !== null) {
+          var lc = lineCents(iq, pr);
+          if (cents(credit) > lc + taxCents(lc, +l.tax_rate)) lstop("the supplier cannot owe us more than this item costs.");
+        }
+        if (!l.credit_reason) lstop("choose why the supplier owes us.");
+      }
+      if (l.order_line_id && ctx.order) orderSum[l.order_line_id] = (orderSum[l.order_line_id] || 0) + (rq || 0);
+      lineMsgs.push(msgs);
+      lines.push({ order_line_id: l.order_line_id || null, pack_id: l.pack_id, pack_base_qty: l.pack_base_qty, invoice_qty: iq, received_qty: rq,
+        expected_price: l.expected_price == null ? null : l.expected_price, invoice_price: pr, tax_rate: l.tax_rate === "" ? null : +l.tax_rate,
+        tax_code: l.tax_code || null, flagged: big, flag_reason: reasons.join("; ") || null,
+        credit_expected: credit, credit_reason: l.owes ? l.credit_reason || null : null,
+        price_decision: changed ? (l.price_answer === "one_off" ? "one_off" : "needs_review") : null });
+    });
+    if (ctx.order) ctx.order.lines.forEach(function (o) {
+      if ((orderSum[o.order_line_id] || 0) + o.received_qty > o.qty + 1e-9)
+        over.push(ctx.packs[o.pack_id].name + ": ordered " + qtyText(o.qty) + ", already received " + qtyText(o.received_qty) + ", now " + qtyText(orderSum[o.order_line_id]));
+    });
+    if (form.order_gone) ask("gone:" + form.order_gone, "Order " + form.order_gone + " is no longer open. These goods may already be saved.",
+      "I checked: this is another delivery, without an order", "order " + form.order_gone + " was already closed");
+    if (over.length) ask("over", "More than ordered. " + over.join(". ") + ".", "Yes, we accept the extra goods");
+
+    var linesOk = extraOk && lines.length && lines.every(function (l) { return l.invoice_qty !== null && l.invoice_price !== null; });
+    var sum = totals(lines, extra), typedText = String(form.invoice_total || "").trim(), typed = parseNum(typedText, 2);
+    if (!typedText) { if (!form.document_pending) stop("Type the invoice total."); }
+    else if (typed === null) stop("The invoice total is not a clear amount (numbers only, up to 2 decimals).");
+    else if (linesOk) {
+      var tc = totalCheck(typed, sum.calc_total);
+      if (tc && tc.stop) stop(tc.stop); else if (tc) ask(tc.id, tc.text, tc.tick, tc.forOwner);
+    }
+    if (extraOk && sum.calc_total < 0) stop("The discount is more than the delivery.");
+
+    if (form.document_date) {
+      if (ctx.sameDay === null) stop("Still checking earlier deliveries. Wait a moment.");
+      else ctx.sameDay.forEach(function (d) {
+        if (d.client_key === form.client_key || d.status === "discarded") return;
+        if (number && docKey(d.document_number) === docKey(number))
+          stop("Document " + d.document_number + " from this supplier for this date is already saved.");
+        else if (linesOk && d.lines.length && linesKey(d.lines) === linesKey(lines))
+          ask("same:" + d.delivery_id + ":" + linesKey(lines), "Same supplier, same day and same items as document " + d.document_number + ". This may be the same delivery typed twice.",
+            "I checked: this is a different delivery", "same items as document " + d.document_number);
+      });
+    }
+    if (form.document_pending) notes.push("Saved as \"paper to follow\". The paper still has to be added later.");
+    var open = asks.filter(function (a) { return !a.done; });
+    var bigLine = lines.some(function (l) { return l.flagged; });
+    var record = { client_key: form.client_key, supplier_id: form.supplier_id, order_id: form.order_id,
+      document_number: number || "NO-PAPER-" + form.client_key.slice(0, 8), document_date: form.document_date,
+      due_date: dueDate(form.document_date, ctx.supplier && ctx.supplier.credit_days), received_date: ctx.today,
+      invoice_total: typedText ? typed : null, sub_total: sum.sub_total, tax_total: sum.tax_total, calc_total: sum.calc_total,
+      discount: extra.discount, fees: extra.fees, additional_charges: extra.additional_charges, paid: !!form.paid,
+      document_pending: !form.photos.length, over_receipt_ok: !!form.confirms.over && over.length > 0,
+      status: !typedText || !number ? "draft" : (bigLine || toOwner.length ? "disputed" : "saved"),
+      remarks: toOwner.length ? "Manager confirmed: " + toOwner.join("; ") : null, lines: lines };
+    return { stops: stops, asks: asks, openAsks: open, lineMsgs: lineMsgs, notes: notes, totals: sum, typed: typed,
+      canSave: !stops.length && !open.length, record: record };
+  }
+  function dueDate(date, days) {
+    if (!date || !days) return null;            // 0 and empty both mean "not set" in the old data
+    return addDays(date, days);
+  }
+
+  // A form line filled in from what we know about the pack. Price stays empty when nothing trustworthy is known.
+  function makeLine(pack, fact, supplier, from) {
+    fact = fact || {}; from = from || {};
+    var price = null, tax = null, code = null, last = fact.last, row = fact.row;
+    if (from.price != null) price = from.price;
+    else if (last && last.pack_base_qty === pack.base_qty) price = last.price;
+    else if (row && !row.price_held && fact.usual) {
+      if (!far(row.price, fact.usual.base_price * pack.base_qty)) price = row.price;
+    }
+    if (supplier.catch_all) price = from.price != null ? from.price : null;
+    else if (from.tax_rate != null) tax = from.tax_rate;
+    else if (row && row.tax_rate != null) tax = row.tax_rate;
+    else if (last && last.tax_rate != null) tax = last.tax_rate;
+    else if (supplier.default_tax_rate != null) tax = supplier.default_tax_rate;
+    else tax = pack.tax_rate;
+    if (row && row.tax_code && row.tax_rate === tax) code = row.tax_code; else if (tax === 5) code = "VAT5";
+    var q = from.qty != null ? qtyText(from.qty) : "";
+    return { key: uuid(), pack_id: pack.pack_id, pack_base_qty: pack.base_qty, order_line_id: from.order_line_id || null,
+      invoice_qty: q, received_qty: q, price: price == null ? "" : price.toFixed(2), expected_price: price,
+      tax_rate: tax == null ? "" : String(tax), tax_code: code, price_answer: "", owes: false, credit_expected: "", credit_reason: "" };
+  }
+
+  // ---- paper added later
+  function noNumber(d) { return /^NO-PAPER-/.test(d.document_number); }
+  function ageText(today, since) { var n = Math.round((Date.parse(today) - Date.parse(since)) / 864e5); return n <= 0 ? "today" : n === 1 ? "1 day" : n + " days"; }
+  // paper: { photos, document_number, invoice_total, confirms }; d: the saved delivery
+  function checkPaper(paper, d) {
+    var stops = [], asks = [], number = String(paper.document_number || "").trim(), typed = null;
+    if (!paper.photos.length) stops.push("Take a photo of the paper.");
+    if (noNumber(d) && !docKey(number)) stops.push("Type the document number.");
+    if (d.invoice_total == null) {
+      typed = parseNum(paper.invoice_total, 2);
+      if (!String(paper.invoice_total || "").trim()) stops.push("Type the invoice total.");
+      else if (typed === null) stops.push("The invoice total is not a clear amount (numbers only, up to 2 decimals).");
+      else { var tc = totalCheck(typed, d.calc_total);
+        if (tc && tc.stop) stops.push(tc.stop); else if (tc) asks.push({ id: tc.id, text: tc.text, tick: tc.tick, done: !!paper.confirms[tc.id] }); }
+    }
+    return { stops: stops, asks: asks, canSave: !stops.length && asks.every(function (a) { return a.done; }),
+      record: { delivery_id: d.delivery_id, document_number: noNumber(d) ? number : null, invoice_total: typed, total_confirmed: asks.length > 0 && asks.every(function (a) { return a.done; }) } };
+  }
+
+  // ---- orders
+  function newOrder() { return { client_key: uuid(), supplier_id: null, supplier_name: "", lines: [], expected_delivery: "", note: "", confirms: {} }; }
+  function orderNumber(today) {          // DDMMYY-xxxxxx; no letters or digits that look alike
+    var set = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    return today.slice(8, 10) + today.slice(5, 7) + today.slice(2, 4) + "-" + Array.from(crypto.getRandomValues(new Uint8Array(6)), function (b) { return set[b % 32]; }).join("");
+  }
+  // Price and tax come from the same rule as on the Goods arrived screen. ask_price: no price we can trust, so it is typed.
+  function orderLine(pack, fact, supplier, qty) {
+    var m = makeLine(pack, fact, supplier), price = +m.price;
+    return { pack_id: pack.pack_id, pack_base_qty: pack.base_qty, qty: qty, price: m.price, tax_rate: m.tax_rate, tax_code: m.tax_code, ask_tax: m.tax_rate === "",
+      ask_price: !price || !!(fact && fact.usual && !supplier.catch_all && far(price, fact.usual.base_price * pack.base_qty)) };
+  }
+  // ctx: { today, supplier, packs, facts }
+  function checkOrder(o, ctx) {
+    var stops = [], asks = [], lines = [];
+    if (!ctx.supplier) stops.push("Choose the supplier.");
+    if (!o.lines.length) stops.push("Add at least one item.");
+    o.lines.forEach(function (l) {
+      var p = ctx.packs[l.pack_id], size = sizeText(l.pack_base_qty, p.base_unit), q = parseNum(l.qty, 4), pr = parseNum(l.price, 2);
+      function lstop(t) { stops.push(p.name + ": " + t); }
+      if (!p.active) lstop("this item is switched off. Remove it.");
+      if (!q) lstop("type how many packs.");
+      if (!pr) lstop("type the price for one pack of " + size + ". Ask the supplier if you do not know it.");
+      if (l.tax_rate === "" || l.tax_rate == null) lstop("choose the tax.");
+      if (pr && ctx.supplier && !ctx.supplier.catch_all) {
+        var fact = ctx.facts[l.pack_id], usual = fact && fact.usual && fact.usual.base_price * l.pack_base_qty, id = "price:" + l.pack_id + ":" + cents(pr);
+        if (!fact) lstop("still checking the usual price. Wait a moment.");
+        else if (usual && far(pr, usual)) asks.push({ id: id, done: !!o.confirms[id], tick: "I checked: " + money(pr) + " is for one pack of " + size,
+          text: p.name + ": the usual price for a pack of " + size + " is about " + money(usual) + ". This order says " + money(pr) + "." });
+      }
+      lines.push({ pack_id: l.pack_id, pack_base_qty: l.pack_base_qty, qty: q, price: pr, tax_rate: l.tax_rate === "" || l.tax_rate == null ? null : +l.tax_rate, tax_code: l.tax_code || null });
+    });
+    if (!o.expected_delivery) stops.push("Choose the delivery date.");
+    else if (o.expected_delivery < ctx.today) stops.push("The delivery date is in the past.");
+    var t = orderTotals(lines);
+    return { stops: stops, asks: asks, totals: t, canSave: !stops.length && asks.every(function (a) { return a.done; }),
+      record: { client_key: o.client_key, supplier_id: o.supplier_id, expected_delivery: o.expected_delivery, note: String(o.note || "").trim() || null,
+        sub_total: t.sub_total, tax_total: t.tax_total, total: t.total, lines: lines } };
+  }
+  function orderTotals(lines) {
+    var t = totals(lines.map(function (l) { return { invoice_qty: l.qty, invoice_price: l.price, tax_rate: l.tax_rate }; }));
+    return { sub_total: t.sub_total, tax_total: t.tax_total, total: t.calc_total };
+  }
+  // One plain line: who gets the order and how, or that nobody does. The page itself never sends.
+  function recipientLine(s) {
+    var number = s.contact_number || (s.contact_numbers || [])[0], email = (s.order_emails || []).join(", ");
+    if (number && s.send_whatsapp) return s.name + " gets this order on WhatsApp, " + number + ". You send it yourself after submitting.";
+    if (email && s.send_email) return s.name + " gets this order by email, " + email + ". You send it yourself after submitting.";
+    if (number) return "Messages are switched off for this supplier. Call them on " + number + "; the order is saved only here.";
+    return "This supplier has no number: call them; the order is saved only here.";
+  }
+  // Minimum order and cut-off in one line, or nothing. Midnight of the same day is how "no cut-off" is stored.
+  function supplierRule(s, date) {
+    var out = [], days = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
+    if (s.minimum_order > 0) out.push("Minimum order: AED " + money(s.minimum_order) + ".");
+    if (date && s.delivery_days) {
+      var k = Object.keys(days)[new Date(date + "T00:00:00Z").getUTCDay()], c = s.delivery_days[k];
+      if (c && c.cutoff_time && !(c.cutoff_day === k && c.cutoff_time.slice(0, 5) === "23:59")) out.push("For delivery on " + days[k] + ", order by " + days[c.cutoff_day] + " " + c.cutoff_time.slice(0, 5) + ".");
+    }
+    return out.join(" ");
+  }
+  function orderText(o, packs) {
+    var out = [o.status === "cancelled" ? "ORDER CANCELLED - please do not deliver" : "ORDER", "Number: " + o.order_number, "From: Shaista's Kitchen, " + (BRANCHES[o.location_id] || o.location_id), "To: " + o.supplier_name];
+    if (o.expected_delivery) out.push("Delivery: " + dateText(o.expected_delivery));
+    out.push("");
+    o.lines.forEach(function (l, i) { var p = packs[l.pack_id]; out.push((i + 1) + ". " + p.name + ", pack of " + sizeText(l.pack_base_qty, p.base_unit) + ": " + qtyText(l.qty) + " x " + money(l.price)); });
+    var t = orderTotals(o.lines);
+    out.push("", "Sub-total: AED " + money(t.sub_total), "Tax: AED " + money(t.tax_total), "Total: AED " + money(t.total));
+    if (o.note) out.push("", "Note: " + o.note);
+    if (o.status === "cancelled") out.push("", "Reason: " + o.cancel_reason);
+    return out.join("\n");
+  }
+  function basketText(o) { return o && o.lines.length ? "Basket: " + o.lines.length + (o.lines.length === 1 ? " item" : " items") + " for " + o.supplier_name : ""; }
+  // What to repeat: the last order made here, else the last delivery. Items that cannot be repeated are named, not dropped quietly.
+  function repeatLines(source, packs, facts, supplier) {
+    var out = { lines: [], left: [] };
+    source.lines.forEach(function (l) {
+      var p = packs[l.pack_id], q = l.qty != null ? l.qty : l.invoice_qty || l.received_qty;
+      if (!q) return;
+      if (!p || !p.active) out.left.push((p ? p.name : "Item " + l.pack_id) + " (switched off)");
+      else if (l.pack_base_qty !== p.base_qty) out.left.push(p.name + " (the pack size has changed)");
+      else { var same = out.lines.find(function (x) { return x.pack_id === p.pack_id; });
+        if (same) same.qty = qtyText(+same.qty + q); else out.lines.push(orderLine(p, facts[p.pack_id], supplier, qtyText(q))); }
+    });
+    return out;
+  }
+  // The phone's share sheet, else the clipboard. Returns "shared", "copied", "stopped" (closed by the person) or "failed".
+  async function shareText(text, nav) {
+    if (nav.share) { try { await nav.share({ text: text }); return "shared"; } catch (e) { if (e.name === "AbortError") return "stopped"; } }
+    try { await nav.clipboard.writeText(text); return "copied"; } catch (e) { return "failed"; }
+  }
+
+  /* Practice back end: sample data in memory. It refuses what the database would refuse, on its own,
+     without trusting the page's checks. Same functions as the live back end. */
+  function createMock(raw) {
+    var db = {}, session = null, copy = function (x) { return JSON.parse(JSON.stringify(x)); };
+    Object.keys(raw).forEach(function (t) {
+      db[t] = raw[t].rows.map(function (r) { var o = {}; raw[t].cols.forEach(function (c, i) { o[c] = r[i]; }); return o; });
+    });
+    db.price_change = []; db.photo = {};
+    var linesOf = {}, byPack = {}, delivery = {}, nextId = 1e6;
+    function index(l) { (linesOf[l.delivery_id] = linesOf[l.delivery_id] || []).push(l); (byPack[l.pack_id] = byPack[l.pack_id] || []).push(l); }
+    db.delivery.forEach(function (d) { delivery[d.delivery_id] = d; });
+    db.delivery_line.forEach(index);
+    var packs = {}, items = {}, suppliers = {};
+    db.item.forEach(function (i) { items[i.item_id] = i; });
+    db.supplier.forEach(function (s) { suppliers[s.supplier_id] = s; });
+    db.item_pack.forEach(function (p) { var i = items[p.item_id];
+      packs[p.pack_id] = { pack_id: p.pack_id, item_id: p.item_id, name: i.name, pack_name: p.pack_name, base_unit: i.base_unit, base_qty: p.base_qty, tax_rate: i.tax_rate, active: p.active && i.active }; });
+    function newest(a, b) { var x = delivery[a.delivery_id], y = delivery[b.delivery_id];
+      return x.document_date < y.document_date ? 1 : x.document_date > y.document_date ? -1 : b.delivery_line_id - a.delivery_line_id; }
+    function needBranch(b) { if (!session) throw new Error("Please sign in."); if (session.role !== "owner" && session.branch !== b) throw new Error("You can only use your own branch."); }
+    // Usual price per base unit: middle of the last 5 paid, nearest match first. Lines sent to the owner are left out.
+    function usual(packId, supplierId, branch) {
+      function pick(ids, test) {
+        var a = []; ids.forEach(function (id) { a = a.concat(byPack[id] || []); });
+        a = a.filter(function (l) { var d = delivery[l.delivery_id]; return !l.flagged && d.status !== "discarded" && l.invoice_price > 0 && test(d); }).sort(newest).slice(0, 5);
+        return a.length ? median(a.map(function (l) { return l.invoice_price / l.pack_base_qty; })) : null;
+      }
+      var clean = function (d) { return !suppliers[d.supplier_id].catch_all; };
+      var same = db.item_pack.filter(function (p) { return p.item_id === packs[packId].item_id; }).map(function (p) { return p.pack_id; });
+      var tries = [
+        ["this supplier", function () { return pick([packId], function (d) { return d.supplier_id === supplierId && d.location_id === branch; }); }],
+        ["other branch", function () { return pick([packId], function (d) { return d.supplier_id === supplierId; }); }],
+        ["other suppliers", function () { return pick([packId], clean); }],
+        ["other pack sizes", function () { return pick(same, clean); }],
+        ["price list", function () {
+          var bad = {}; db.supplier_item.forEach(function (r) { if (r.price_held) bad[r.pack_id] = 1; });
+          var a = db.supplier_item.filter(function (r) { return r.active && r.price > 0 && same.indexOf(r.pack_id) >= 0 && !bad[r.pack_id] && !suppliers[r.supplier_id].catch_all; })
+            .map(function (r) { return r.price / packs[r.pack_id].base_qty; });
+          return a.length ? median(a) : null; }]];
+      for (var i = 0; i < tries.length; i++) { var v = tries[i][1](); if (v !== null) return { base_price: v, basis: tries[i][0] }; }
+      return null;
+    }
+    function lastPrice(l) { var c = db.price_change.find(function (x) { return x.delivery_line_id === l.delivery_line_id; }); return c && c.decision === "one_off" ? l.expected_price : l.invoice_price; }
+    function openOrder(id) { return db.purchase_order.find(function (o) { return o.order_id === id; }); }
+    function orderView(o) { var v = copy(o); v.supplier_name = suppliers[o.supplier_id].display_name; v.lines = copy(db.order_line.filter(function (l) { return l.order_id === o.order_id; })); return v; }
+    function ownOrder(id) { var o = openOrder(id); if (!o || o.supy_id) throw new Error("This order was not found."); needBranch(o.location_id); return o; }
+    function byNewest(a, b) { return Date.parse(b.created_at) - Date.parse(a.created_at) || b.order_id - a.order_id; }
+    var api = {
+      kind: "mock", db: db,
+      practiceUsers: [{ id: "khd", label: "KHD manager" }, { id: "mbz", label: "MBZ manager" }, { id: "owner", label: "Owner" }],
+      signIn: async function (id) { session = id === "owner" ? { email: "owner@practice", role: "owner", branch: null } : { email: id + "@practice", role: "manager", branch: id.toUpperCase() }; return copy(session); },
+      session: async function () { return copy(session); },
+      signOut: async function () { session = null; },
+      suppliers: async function (branch) {
+        needBranch(branch); var since = dubaiToday(-90), n = {};
+        db.delivery.forEach(function (d) { if (d.location_id === branch && d.document_date >= since) n[d.supplier_id] = (n[d.supplier_id] || 0) + 1; });
+        return db.supplier_location.filter(function (s) { return s.location_id === branch && s.active && suppliers[s.supplier_id].active; })
+          .map(function (s) { var x = suppliers[s.supplier_id]; return { supplier_id: s.supplier_id, name: x.display_name, catch_all: x.catch_all, credit_days: s.credit_days, default_tax_rate: s.default_tax_rate, uses: n[s.supplier_id] || 0,
+            contact_number: s.contact_number, order_emails: s.order_emails, send_whatsapp: s.send_whatsapp, send_email: s.send_email, minimum_order: s.minimum_order, delivery_days: s.delivery_days }; })
+          .sort(function (a, b) { return b.uses - a.uses || a.name.localeCompare(b.name); });
+      },
+      packs: async function () { return copy(Object.values(packs)); },
+      supplierPackIds: async function (supplierId, branch) { needBranch(branch);
+        return db.supplier_item.filter(function (r) { return r.supplier_id === supplierId && r.location_id === branch && r.active; }).map(function (r) { return r.pack_id; }); },
+      openOrders: async function (supplierId, branch) { needBranch(branch);
+        return db.purchase_order.filter(function (o) { return o.supplier_id === supplierId && o.location_id === branch && !o.supy_id && ["submitted", "confirmed", "partially_received"].indexOf(o.status) >= 0; }).map(orderView); },
+      lastDelivery: async function (supplierId, branch) { needBranch(branch);
+        var d = db.delivery.filter(function (x) { return x.supplier_id === supplierId && x.location_id === branch && x.status !== "discarded" && linesOf[x.delivery_id]; })
+          .sort(function (a, b) { return a.document_date < b.document_date ? 1 : a.document_date > b.document_date ? -1 : b.delivery_id - a.delivery_id; })[0];
+        if (!d) return null;
+        var v = copy(d); v.lines = linesOf[d.delivery_id].map(function (l) { var c = copy(l); c.price = lastPrice(l); return c; }); return v; },
+      deliveriesOn: async function (supplierId, branch, date) { needBranch(branch);
+        return db.delivery.filter(function (x) { return x.supplier_id === supplierId && x.location_id === branch && x.document_date === date; })
+          .map(function (d) { var v = copy(d); v.lines = copy(linesOf[d.delivery_id] || []); return v; }); },
+      packFacts: async function (supplierId, branch, packIds) { needBranch(branch); var out = {};
+        packIds.forEach(function (id) {
+          var l = (byPack[id] || []).filter(function (x) { var d = delivery[x.delivery_id]; return d.supplier_id === supplierId && d.location_id === branch && d.status !== "discarded"; }).sort(newest)[0];
+          var r = db.supplier_item.find(function (x) { return x.supplier_id === supplierId && x.location_id === branch && x.pack_id === id && x.active; });
+          out[id] = { usual: usual(id, supplierId, branch), last: l ? { price: lastPrice(l), tax_rate: l.tax_rate, pack_base_qty: l.pack_base_qty, qty: l.received_qty, date: delivery[l.delivery_id].document_date } : null, row: r ? copy(r) : null };
+        }); return out; },
+      saveDelivery: async function (branch, rec, photos) {
+        needBranch(branch); rec = copy(rec);
+        var before = db.delivery.find(function (d) { return d.client_key === rec.client_key; });
+        if (before) return { delivery_id: before.delivery_id, already: true };
+        if (!rec.client_key) throw new Error("The form has no key.");
+        if (!db.supplier_location.some(function (s) { return s.supplier_id === rec.supplier_id && s.location_id === branch; })) throw new Error("This supplier is not set up for this branch.");
+        if (!docKey(rec.document_number) || !rec.document_date) throw new Error("Document number and date are needed.");
+        if (db.delivery.some(function (d) { return d.supplier_id === rec.supplier_id && d.location_id === branch && d.document_date === rec.document_date && d.status !== "discarded" && docKey(d.document_number) === docKey(rec.document_number); }))
+          throw new Error("This document is already saved for this supplier and date.");
+        if (rec.invoice_total == null && rec.status !== "draft") throw new Error("The invoice total is needed.");
+        if (!photos.length && !rec.document_pending) throw new Error("A photo of the paper is needed.");
+        if (!rec.lines.length) throw new Error("There are no items.");
+        if (suppliers[rec.supplier_id].catch_all && rec.lines.some(function (l) { return l.price_decision; })) throw new Error("Prices from this supplier are not kept as the supplier price.");
+        rec.lines.forEach(function (l) {
+          if (!packs[l.pack_id] || !(l.pack_base_qty > 0) || !(l.invoice_qty >= 0) || !(l.received_qty >= 0) || l.invoice_price == null || l.invoice_price < 0 || l.tax_rate == null) throw new Error("An item is not complete.");
+          if (l.credit_expected != null && !l.credit_reason) throw new Error("The reason is missing on an amount owed to us.");
+        });
+        var t = totals(rec.lines, rec);
+        if (cents(t.calc_total) !== cents(rec.calc_total)) throw new Error("The total does not add up.");
+        if (rec.invoice_total != null && Math.abs(cents(rec.invoice_total) - cents(t.calc_total)) > cents(TOLERANCE_AED) &&
+            (rec.invoice_total > t.calc_total * REFUSE_TIMES || t.calc_total > rec.invoice_total * REFUSE_TIMES)) throw new Error("The invoice total is too far from the items.");
+        var order = null, add = {};
+        if (rec.order_id) {
+          order = openOrder(rec.order_id);
+          if (!order || order.location_id !== branch || order.supplier_id !== rec.supplier_id) throw new Error("This order does not belong to this supplier and branch.");
+          if (order.status === "closed" || order.status === "cancelled") throw new Error("This order is " + order.status + ". Goods cannot be received against it.");
+        }
+        rec.lines.forEach(function (l) { if (!l.order_line_id) return;
+          var o = db.order_line.find(function (x) { return x.order_line_id === l.order_line_id; });
+          if (!order || !o || o.order_id !== order.order_id || o.pack_id !== l.pack_id) throw new Error("An item does not match the order.");
+          add[o.order_line_id] = (add[o.order_line_id] || 0) + l.received_qty;
+          if (o.received_qty + add[o.order_line_id] > o.qty + 1e-9 && !rec.over_receipt_ok) throw new Error("More received than ordered. Confirm the extra goods first."); });
+        // everything passed: write it all
+        var id = nextId++, row = copy(rec); delete row.lines;
+        Object.assign(row, { delivery_id: id, location_id: branch, created_by: session.email, supy_id: null, locked: false, photo_paths: photos.map(function (p) { return branch + "/" + p.id + ".jpg"; }) });
+        db.delivery.push(row); delivery[id] = row;
+        rec.lines.forEach(function (l) { var x = copy(l); delete x.price_decision; x.delivery_line_id = nextId++; x.delivery_id = id; db.delivery_line.push(x); index(x);
+          if (l.price_decision) db.price_change.push({ delivery_line_id: x.delivery_line_id, old_price: l.expected_price, new_price: l.invoice_price, decision: l.price_decision }); });
+        if (order) { var ol = db.order_line.filter(function (x) { return x.order_id === order.order_id; });
+          ol.forEach(function (o) { o.received_qty += add[o.order_line_id] || 0; });
+          order.status = ol.every(function (o) { return o.received_qty >= o.qty; }) ? "closed" : "partially_received"; }
+        return { delivery_id: id, already: false };
+      },
+      // Deliveries saved here whose paper is still missing, oldest first. Old Supy records are not listed.
+      papersToAdd: async function (branch) { needBranch(branch);
+        return db.delivery.filter(function (d) { return d.location_id === branch && d.document_pending && !d.supy_id && d.status !== "discarded"; })
+          .sort(function (a, b) { return a.received_date < b.received_date ? -1 : a.received_date > b.received_date ? 1 : a.delivery_id - b.delivery_id; })
+          .map(function (d) { var v = copy(d); v.supplier_name = suppliers[d.supplier_id].display_name; return v; }); },
+      addPaper: async function (branch, p, photos) { needBranch(branch); var d = delivery[p.delivery_id];
+        if (!d || d.location_id !== branch || d.supy_id || d.status === "discarded") throw new Error("This delivery was not found.");
+        if (!d.document_pending) return { delivery_id: d.delivery_id, already: true };
+        if (d.locked || ["draft", "saved", "disputed"].indexOf(d.status) < 0) throw new Error("This delivery is locked. Ask the owner.");
+        if (!photos.length) throw new Error("A photo of the paper is needed.");
+        var number = d.document_number, total = d.invoice_total, asked = false;
+        if (noNumber(d)) {
+          number = String(p.document_number || "").trim(); if (!docKey(number) || noNumber({ document_number: number })) throw new Error("The document number is needed.");
+          if (db.delivery.some(function (x) { return x !== d && x.supplier_id === d.supplier_id && x.location_id === branch && x.document_date === d.document_date && x.status !== "discarded" && docKey(x.document_number) === docKey(number); }))
+            throw new Error("This document is already saved for this supplier and date.");
+        }
+        if (total == null) {
+          total = p.invoice_total; if (total == null) throw new Error("The invoice total is needed.");
+          var tc = totalCheck(total, d.calc_total);
+          if (tc && tc.stop) throw new Error("The invoice total is too far from the items.");
+          if (tc && !p.total_confirmed) throw new Error("The invoice total does not match the items. Confirm it first.");
+          if (tc) { asked = true; d.remarks = (d.remarks ? d.remarks + "; " : "Manager confirmed: ") + tc.forOwner; }
+        }
+        if (d.status === "draft") d.status = asked || d.remarks || linesOf[d.delivery_id].some(function (l) { return l.flagged; }) ? "disputed" : "saved";
+        Object.assign(d, { document_number: number, invoice_total: total, document_pending: false, photo_paths: photos.map(function (x) { return branch + "/" + x.id + ".jpg"; }) });
+        return { delivery_id: d.delivery_id, already: false, status: d.status }; },
+
+      // Orders made here for one supplier, newest first (cancelled ones left out). Supy's old orders are not used.
+      orderHistory: async function (supplierId, branch) { needBranch(branch);
+        return db.purchase_order.filter(function (o) { return o.supplier_id === supplierId && o.location_id === branch && !o.supy_id && o.status !== "cancelled" && o.status !== "draft"; }).sort(byNewest).slice(0, 50).map(orderView); },
+      waitingOrders: async function (branch) { needBranch(branch);
+        return db.purchase_order.filter(function (o) { return o.location_id === branch && !o.supy_id && ["submitted", "confirmed", "partially_received"].indexOf(o.status) >= 0; }).sort(byNewest).map(orderView); },
+      saveOrder: async function (branch, rec) { needBranch(branch); rec = copy(rec);
+        if (!rec.client_key) throw new Error("The form has no key.");
+        var before = db.purchase_order.find(function (o) { return o.client_key === rec.client_key; });
+        if (before) return { order: orderView(before), already: true };
+        if (!suppliers[rec.supplier_id] || !suppliers[rec.supplier_id].active || !db.supplier_location.some(function (s) { return s.supplier_id === rec.supplier_id && s.location_id === branch && s.active; })) throw new Error("This supplier is not switched on for this branch.");
+        if (!rec.expected_delivery || rec.expected_delivery < dubaiToday()) throw new Error("The delivery date is missing or in the past.");
+        if (!rec.lines.length) throw new Error("There are no items.");
+        var seen = {};
+        rec.lines.forEach(function (l) { var p = packs[l.pack_id];
+          if (!p || !p.active || p.base_qty !== l.pack_base_qty) throw new Error("An item is switched off or its pack has changed.");
+          if (!(l.qty > 0) || !(l.price > 0) || l.tax_rate == null) throw new Error("An item is not complete.");
+          if (seen[l.pack_id]) throw new Error("The same item is there twice."); seen[l.pack_id] = 1; });
+        var t = orderTotals(rec.lines); if (cents(t.total) !== cents(rec.total)) throw new Error("The total does not add up.");
+        var number; do { number = orderNumber(dubaiToday()); } while (db.purchase_order.some(function (o) { return o.order_number === number; }));
+        var o = Object.assign({ order_id: nextId++, order_number: number, supplier_id: rec.supplier_id, location_id: branch, status: "submitted", expected_delivery: rec.expected_delivery, supy_id: null,
+          sent_state: "not_sent", created_at: new Date().toISOString(), created_by: session.email, note: rec.note, cancel_reason: null, client_key: rec.client_key }, t);
+        db.purchase_order.push(o);
+        rec.lines.forEach(function (l) { db.order_line.push({ order_line_id: nextId++, order_id: o.order_id, pack_id: l.pack_id, pack_base_qty: l.pack_base_qty, qty: l.qty, price: l.price, tax_rate: l.tax_rate, tax_code: l.tax_code, received_qty: 0 }); });
+        return { order: orderView(o), already: false }; },
+      markSent: async function (id, sent) { var o = ownOrder(id); o.sent_state = sent ? "sent" : "not_sent"; o.sent_at = sent ? new Date().toISOString() : null; return orderView(o); },
+      cancelOrder: async function (id, reason) { var o = ownOrder(id); reason = String(reason || "").trim();
+        if (!reason) throw new Error("Type the reason.");
+        if (o.status === "cancelled") return orderView(o);
+        if (["submitted", "confirmed"].indexOf(o.status) < 0 || db.order_line.some(function (l) { return l.order_id === id && l.received_qty > 0; })) throw new Error("Goods have arrived for this order, so it cannot be cancelled.");
+        o.status = "cancelled"; o.cancel_reason = reason; return orderView(o); }
+    };
+    return api;
+  }
+  return { TOLERANCE_AED: TOLERANCE_AED, REASONS: REASONS, parseNum: parseNum, totals: totals, money: money, qtyText: qtyText, sizeText: sizeText, docKey: docKey,
+    addDays: addDays, dateText: dateText, dayOf: dayOf, noNumber: noNumber, ageText: ageText, checkPaper: checkPaper, newOrder: newOrder, orderNumber: orderNumber, orderLine: orderLine,
+    checkOrder: checkOrder, recipientLine: recipientLine, supplierRule: supplierRule, orderText: orderText, basketText: basketText, repeatLines: repeatLines, shareText: shareText,
+    dubaiToday: dubaiToday, uuid: uuid, newForm: newForm, check: check, makeLine: makeLine, createMock: createMock };
+})();
+</script>
+
+<script id="live">
+/* Live back end. */
+async function createLive(cfg) {
+  if (!cfg.supabaseUrl || !cfg.supabasePublishableKey) throw new Error("config.js has no project address or key.");
+  await new Promise(function (ok, bad) {
+    var s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js";
+    s.integrity = "sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p"; s.crossOrigin = "anonymous";
+    s.onload = ok; s.onerror = function () { bad(new Error("Could not load. Check the internet connection.")); }; document.head.appendChild(s);
+  });
+  var sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey), db = sb.schema("purchasing"), BUCKET = "delivery-photos";
+  async function get(q) { var r = await q; if (r.error) throw new Error(r.error.message); return r.data; }
+  async function upload(branch, month, key, photos) {
+    var paths = [];
+    for (var i = 0; i < photos.length; i++) {
+      var path = branch + "/" + month + "/" + key + "/" + photos[i].id + ".jpg";
+      var blob = await (await fetch(photos[i].data)).blob();
+      var up = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg", upsert: false });
+      if (up.error && !/exists|duplicate/i.test(up.error.message)) throw new Error("The photo did not upload. " + up.error.message);
+      paths.push(path);                       // "already there" is a retry of the same photo
+    }
+    return paths;
+  }
+  var OPEN = ["submitted", "confirmed", "partially_received"], ORDER = "*, order_line(*), supplier_location(supplier(display_name))";
+  function orderOut(o) { o.lines = o.order_line; o.supplier_name = o.supplier_location.supplier.display_name.trim(); return o; }
+  async function oneOrder(id) { return orderOut((await get(db.from("purchase_order").select(ORDER).eq("order_id", id)))[0]); }
+  function lineOut(l) { var c = l.price_change && l.price_change[0]; l.price = c && c.decision === "one_off" ? l.expected_price : l.invoice_price; return l; }
+  return {
+    kind: "supabase",
+    // Email and password only. No sign-up here: the owner makes the users.
+    signIn: async function (email, password) {
+      email = String(email || "").trim().toLowerCase(); if (!email || !password) throw new Error("Type your email and your password.");
+      var r = await sb.auth.signInWithPassword({ email: email, password: password });
+      if (r.error) throw new Error(r.error.code === "invalid_credentials" || /invalid login credentials/i.test(r.error.message) ? "The email or the password is wrong. If you forgot the password, ask the owner." : r.error.message);
+      return await this.session();
+    },
+    session: async function () {
+      var s = (await get(sb.auth.getSession())).session; if (!s) return null;
+      var a = (await get(db.rpc("my_access")))[0];
+      if (!a) { await sb.auth.signOut(); throw new Error("This email is not on the list of allowed people. Ask the owner."); }   // signed out again, so another email can be tried
+      return { email: s.user.email, role: a.role, branch: a.branch };
+    },
+    signOut: async function () { await sb.auth.signOut(); },
+    suppliers: async function (branch) {
+      var rows = await get(db.from("supplier_location").select("supplier_id, credit_days, default_tax_rate, contact_number, contact_numbers, order_emails, send_whatsapp, send_email, minimum_order, delivery_days, supplier!inner(display_name, catch_all, active)").eq("location_id", branch).eq("active", true).eq("supplier.active", true));
+      var recent = await get(db.from("delivery").select("supplier_id").eq("location_id", branch).gte("document_date", Core.dubaiToday(-90)).limit(1000)), n = {};
+      recent.forEach(function (d) { n[d.supplier_id] = (n[d.supplier_id] || 0) + 1; });
+      return rows.map(function (r) { return { supplier_id: r.supplier_id, name: r.supplier.display_name.trim(), catch_all: r.supplier.catch_all, credit_days: r.credit_days, default_tax_rate: r.default_tax_rate, uses: n[r.supplier_id] || 0,
+          contact_number: r.contact_number, contact_numbers: r.contact_numbers, order_emails: r.order_emails, send_whatsapp: r.send_whatsapp, send_email: r.send_email, minimum_order: r.minimum_order, delivery_days: r.delivery_days }; })
+        .sort(function (a, b) { return b.uses - a.uses || a.name.localeCompare(b.name); });
+    },
+    packs: async function () {
+      var out = [], page;
+      for (var from = 0; ; from += 1000) {
+        page = await get(db.from("item_pack").select("pack_id, item_id, pack_name, base_qty, active, item!inner(name, base_unit, tax_rate, active)").order("pack_id").range(from, from + 999));
+        out = out.concat(page); if (page.length < 1000) break;
+      }
+      return out.map(function (p) { return { pack_id: p.pack_id, item_id: p.item_id, name: p.item.name, pack_name: p.pack_name, base_unit: p.item.base_unit, base_qty: p.base_qty, tax_rate: p.item.tax_rate, active: p.active && p.item.active }; });
+    },
+    supplierPackIds: async function (supplierId, branch) { return (await get(db.from("supplier_item").select("pack_id").eq("supplier_id", supplierId).eq("location_id", branch).eq("active", true))).map(function (r) { return r.pack_id; }); },
+    openOrders: async function (supplierId, branch) {
+      var o = await get(db.from("purchase_order").select("*, order_line(*)").eq("supplier_id", supplierId).eq("location_id", branch).is("supy_id", null).in("status", ["submitted", "confirmed", "partially_received"]).order("created_at"));
+      return o.map(function (x) { x.lines = x.order_line; return x; });
+    },
+    lastDelivery: async function (supplierId, branch) {
+      var d = (await get(db.from("delivery").select("*, delivery_line!inner(*, price_change(decision))").eq("supplier_id", supplierId).eq("location_id", branch).neq("status", "discarded")
+        .order("document_date", { ascending: false }).order("delivery_id", { ascending: false }).limit(1)))[0];
+      if (!d) return null; d.lines = d.delivery_line.map(lineOut); return d;
+    },
+    deliveriesOn: async function (supplierId, branch, date) {
+      return (await get(db.from("delivery").select("*, delivery_line(*)").eq("supplier_id", supplierId).eq("location_id", branch).eq("document_date", date))).map(function (d) { d.lines = d.delivery_line; return d; });
+    },
+    packFacts: async function (supplierId, branch, packIds) {
+      var out = {}; packIds.forEach(function (id) { out[id] = { usual: null, last: null, row: null }; }); if (!packIds.length) return out;
+      (await get(db.rpc("usual_prices", { p_supplier: supplierId, p_branch: branch, p_packs: packIds }))).forEach(function (u) { out[u.pack_id].usual = { base_price: Number(u.base_price), basis: u.basis }; });
+      (await get(db.from("supplier_item").select("*").eq("supplier_id", supplierId).eq("location_id", branch).eq("active", true).in("pack_id", packIds))).forEach(function (r) { out[r.pack_id].row = r; });
+      function lastLines(ids, n) { return get(db.from("delivery_line").select("pack_id, invoice_price, expected_price, received_qty, tax_rate, pack_base_qty, price_change(decision), delivery!inner(supplier_id, location_id, status, document_date)")
+        .in("pack_id", ids).eq("delivery.supplier_id", supplierId).eq("delivery.location_id", branch).neq("delivery.status", "discarded").order("delivery_line_id", { ascending: false }).limit(n)); }
+      function keepLast(l) { if (out[l.pack_id].last) return; lineOut(l); out[l.pack_id].last = { price: l.price, tax_rate: l.tax_rate, pack_base_qty: l.pack_base_qty, qty: l.received_qty, date: l.delivery.document_date }; }
+      // one question for all packs; only packs older than the newest 500 lines are asked one by one
+      var recent = await lastLines(packIds, 500); recent.forEach(keepLast);
+      if (recent.length === 500) await Promise.all(packIds.filter(function (id) { return !out[id].last; }).map(async function (id) { (await lastLines([id], 1)).forEach(keepLast); }));
+      return out;
+    },
+    saveDelivery: async function (branch, rec, photos) {
+      var paths = await upload(branch, rec.received_date.slice(0, 7), rec.client_key, photos);
+      return await get(db.rpc("save_delivery", { p: Object.assign({}, rec, { location_id: branch, photo_paths: paths }) }));
+    },
+    papersToAdd: async function (branch) {
+      return (await get(db.from("delivery").select("*, supplier_location(supplier(display_name))").eq("location_id", branch).eq("document_pending", true).is("supy_id", null).neq("status", "discarded")
+        .order("received_date").order("delivery_id"))).map(function (d) { d.supplier_name = d.supplier_location.supplier.display_name.trim(); return d; });
+    },
+    addPaper: async function (branch, p, photos) {
+      var d = (await get(db.from("delivery").select("client_key, received_date").eq("delivery_id", p.delivery_id)))[0]; if (!d) throw new Error("This delivery was not found.");
+      var paths = await upload(branch, d.received_date.slice(0, 7), d.client_key, photos);
+      return await get(db.rpc("add_paper", { p: Object.assign({}, p, { photo_paths: paths }) }));
+    },
+    orderHistory: async function (supplierId, branch) {
+      return (await get(db.from("purchase_order").select(ORDER).eq("supplier_id", supplierId).eq("location_id", branch).is("supy_id", null).not("status", "in", "(cancelled,draft)").order("created_at", { ascending: false }).limit(50))).map(orderOut);
+    },
+    waitingOrders: async function (branch) {
+      return (await get(db.from("purchase_order").select(ORDER).eq("location_id", branch).is("supy_id", null).in("status", OPEN).order("created_at", { ascending: false }))).map(orderOut);
+    },
+    saveOrder: async function (branch, rec) { var r = await get(db.rpc("save_order", { p: Object.assign({}, rec, { location_id: branch }) })); return { order: await oneOrder(r.order_id), already: r.already }; },
+    markSent: async function (id, sent) { await get(db.rpc("mark_order_sent", { p_order: id, p_sent: sent })); return oneOrder(id); },
+    cancelOrder: async function (id, reason) { await get(db.rpc("cancel_order", { p_order: id, p_reason: reason })); return oneOrder(id); }
+  };
+}
+</script>
+
+<script id="page">
+(function () {
+  "use strict";
+  var C = Core, app = document.getElementById("app"), back, me, branch, suppliers = [], packs = {}, form, ctx, ui = {}, saving = false, turn = 0,
+    view = "receive", papers = null, paper = null, basket, ord = {}, orderTurn = 0;
+
+  function el(tag, props) {
+    var n = document.createElement(tag), kids = Array.prototype.slice.call(arguments, 2);
+    Object.keys(props || {}).forEach(function (k) {
+      if (k.slice(0, 2) === "on") n.addEventListener(k.slice(2), props[k]);
+      else if (k === "class") n.className = props[k];
+      else if (k in n && k !== "list") n[k] = props[k]; else n.setAttribute(k, props[k]);
+    });
+    kids.flat(Infinity).forEach(function (k) { if (k != null && k !== false) n.append(k); });
+    return n;
+  }
+  function msg(kind, text) { return el("div", { class: "msg " + kind }, text); }
+  function draftName() { return "goods-arrived:" + back.kind + ":" + me.email + ":" + branch; }
+  function touched() { return !!(form.supplier_id || form.photos.length || form.document_number || form.invoice_total); }
+  function keep() {
+    if (!touched()) { localStorage.removeItem(draftName()); return; }
+    ui.keepNote = "";
+    try { localStorage.setItem(draftName(), JSON.stringify(form)); }
+    catch (e) {
+      try { localStorage.setItem(draftName(), JSON.stringify(Object.assign({}, form, { photos: [] }))); ui.keepNote = "The phone has no room to keep the photo. If you close this page, take the photo again."; }
+      catch (e2) { ui.keepNote = "The phone cannot keep what you typed. Do not close this page before saving."; }
+    }
+  }
+  function fresh() { form = C.newForm(); ctx = { today: C.dubaiToday(), supplier: null, packs: packs, facts: {}, sameDay: [], order: null, orders: [], own: [] }; }
+  function fail(e) { app.replaceChildren(el("main", {}, el("div", { class: "card" }, msg("stop", e.message || String(e)), el("button", { onclick: function () { location.reload(); } }, "Try again")))); }
+
+  // ---- the three screens share one frame: title, tabs, basket chip, page, bottom bar
+  var TITLES = { receive: "Goods arrived", order: "Order", papers: "Papers to add" };
+  function frame(kids, bar) {
+    function tab(v, text) { return el("button", { class: view === v ? "on" : "", "aria-pressed": String(view === v), onclick: function () { go(v); } }, text); }
+    app.replaceChildren(
+      el("header", {}, el("h1", {}, TITLES[view] + " - " + branch), el("button", { onclick: async function () { if (saving || !leavePaper()) return; await back.signOut(); me = null; view = "receive"; signInPage(); } }, "Sign out")),
+      back.kind === "mock" ? el("div", { class: "practice" }, "Practice copy. Nothing here is sent anywhere.") : "",
+      el("nav", {}, tab("receive", TITLES.receive), tab("order", TITLES.order), tab("papers", TITLES.papers + (papers && papers.length ? " (" + papers.length + ")" : ""))),
+      el("button", { class: "chip", id: "chip", onclick: function () { go("order"); } }),
+      el("main", {}, el("fieldset", { id: "all", disabled: saving }, kids)), bar ? el("div", { class: "bar" }, el("div", {}, bar)) : "");
+    chip();
+  }
+  function chip() { var c = document.getElementById("chip"), t = C.basketText(basket); if (c) { c.textContent = t; c.hidden = !t; } }
+  function leavePaper() { return !(paper && (paper.photos.length || paper.document_number || paper.invoice_total)) || confirm("Leave this page? The photo and what you typed for the paper will be lost."); }
+  function go(v) {
+    if (saving || !leavePaper()) return;
+    paper = null; view = v; window.scrollTo(0, 0);
+    if (v === "receive") draw(); else if (v === "order") openOrderScreen(); else openPapers();
+  }
+  function choice(text, on, f) { return el("button", { class: on ? "on" : "", "aria-pressed": String(!!on), onclick: f }, text); }
+
+  // ---- sign in
+  async function start() {
+    var cfg = window.APP_CONFIG || {};
+    try {
+      if (cfg.backend === "supabase") back = await createLive(cfg);
+      else {
+        var r = await fetch("mock-data.json"); if (!r.ok) throw new Error("The sample data file is missing. Run make_mock_data.py.");
+        back = C.createMock(await r.json()); window.practiceBackend = back;
+      }
+      me = await back.session(); if (me) await enter(); else signInPage();
+    } catch (e) { fail(location.protocol === "file:" ? new Error("Open this page through the small local server. See BUILD-NOTES.md.") : e); }
+  }
+  function signInPage() {
+    var note = el("div"), email = el("input", { type: "email", autocomplete: "username" }), password = el("input", { type: "password", autocomplete: "current-password" });
+    app.replaceChildren(el("header", {}, el("h1", {}, "Goods arrived and orders")), el("main", {}, el("div", { class: "card" }, el("h2", {}, "Sign in"),
+      back.kind === "mock" ? [el("p", { class: "soft" }, "Practice copy. Nothing you save here is sent anywhere."), el("div", { class: "list" }, back.practiceUsers.map(function (u) {
+        return el("button", { onclick: async function () { me = await back.signIn(u.id); enter().catch(fail); } }, u.label); }))]
+      : el("form", { onsubmit: async function (ev) {
+          ev.preventDefault(); var go = ev.target.querySelector("button"); if (go.disabled) return; go.disabled = true; note.replaceChildren();
+          try { me = await back.signIn(email.value, password.value); } catch (e) { me = null; note.replaceChildren(msg("stop", e.message)); }
+          password.value = ""; go.disabled = false; if (me) enter().catch(fail); } },
+          el("label", { class: "f" }, "Your email", email), el("label", { class: "f" }, "Password", password), el("button", { class: "main", type: "submit" }, "Sign in")), note)));
+  }
+  async function enter() {
+    if (me.branch) return openBranch(me.branch);
+    app.replaceChildren(el("header", {}, el("h1", {}, "Goods arrived and orders")), el("main", {}, el("div", { class: "card" }, el("h2", {}, "Which branch?"),
+      el("div", { class: "row" }, ["KHD", "MBZ"].map(function (b) { return el("button", { onclick: function () { openBranch(b).catch(fail); } }, b); })))));
+  }
+  async function openBranch(b) {
+    branch = b; packs = {}; var got = await Promise.all([back.suppliers(b), back.packs()]);
+    suppliers = got[0]; got[1].forEach(function (p) { packs[p.pack_id] = p; });
+    fresh(); ui = {}; view = "receive"; paper = null; papers = null; ord = { step: "pick" }; basket = C.newOrder();
+    try { var b0 = JSON.parse(localStorage.getItem(basketName())); if (b0 && b0.client_key) basket = Object.assign(basket, b0); } catch (e) {}
+    basket.lines = basket.lines.filter(function (l) { return packs[l.pack_id]; });
+    loadPapers();
+    var kept = null; try { kept = JSON.parse(localStorage.getItem(draftName())); } catch (e) {}
+    if (kept && kept.client_key) {
+      form = Object.assign(form, kept); form.lines = form.lines.filter(function (l) { return packs[l.pack_id]; });
+      ui.restored = true; ctx.supplier = suppliers.find(function (s) { return s.supplier_id === form.supplier_id; }) || null;
+      if (!ctx.supplier) form.supplier_id = null; else await loadSupplier();
+    }
+    draw();
+  }
+
+  // ---- facts the checks need
+  async function loadSupplier() {
+    var t = ++turn, id = form.supplier_id;
+    var got = await Promise.all([back.openOrders(id, branch), back.supplierPackIds(id, branch), form.document_date ? back.deliveriesOn(id, branch, form.document_date) : [], facts(form.lines.map(function (l) { return l.pack_id; }))]);
+    if (t !== turn) return false;
+    ctx.orders = got[0]; ctx.own = got[1]; ctx.sameDay = got[2]; Object.assign(ctx.facts, got[3]);
+    ctx.order = ctx.orders.find(function (o) { return o.order_id === form.order_id; }) || null;
+    if (form.order_id && !ctx.order) { form.order_gone = form.order_number; form.order_id = null; form.lines.forEach(function (l) { l.order_line_id = null; }); ui.problem = "The order you were receiving is no longer open. Check that this delivery was not saved already."; }
+    return true;
+  }
+  function facts(ids) { return back.packFacts(form.supplier_id, branch, Array.from(new Set(ids))); }
+  async function pickSupplier(s) {
+    if (form.lines.length && !confirm("Change the supplier? The items you typed will be cleared.")) return;
+    form.supplier_id = s.supplier_id; form.order_id = form.order_gone = null; form.lines = []; form.confirms = {}; ctx.supplier = s; ctx.facts = {}; ui.search = ""; ui.problem = ""; draw();
+    try {
+      if (!await loadSupplier()) return;
+      if (ctx.orders.length) { ui.chooseOrder = true; draw(); } else await fillFromLast();
+    } catch (e) { ui.problem = e.message; draw(); }
+  }
+  async function fillFromLast() {
+    ui.chooseOrder = false; form.order_id = form.order_gone = null; ctx.order = null; form.lines = []; var t = turn;
+    if (!ctx.supplier.catch_all) {
+      var d = await back.lastDelivery(form.supplier_id, branch);
+      if (d) {
+        var f = await facts(d.lines.map(function (l) { return l.pack_id; })); if (t !== turn) return; Object.assign(ctx.facts, f);
+        form.lines = d.lines.filter(function (l) { return packs[l.pack_id] && (l.invoice_qty || l.received_qty); }).map(function (l) {
+          return C.makeLine(packs[l.pack_id], f[l.pack_id], ctx.supplier, { qty: l.invoice_qty || l.received_qty, price: l.pack_base_qty === packs[l.pack_id].base_qty ? l.price : null }); });
+        ui.from = "Filled in from the last delivery, " + d.document_date + ". Change what is different.";
+      } else ui.from = "No earlier delivery from this supplier. Add the items below.";
+    } else ui.from = "Add each item from the paper and choose its tax.";
+    keep(); draw();
+  }
+  async function fillFromOrder(o) {
+    var t = turn, f = await facts(o.lines.map(function (l) { return l.pack_id; })); if (t !== turn) return;
+    Object.assign(ctx.facts, f); ui.chooseOrder = false; ctx.order = o; form.order_id = o.order_id; form.order_number = o.order_number; form.order_gone = null; form.confirms = {};
+    form.lines = o.lines.filter(function (l) { return l.received_qty < l.qty; }).map(function (l) {
+      return C.makeLine(packs[l.pack_id], f[l.pack_id], ctx.supplier, { qty: l.qty - l.received_qty, price: l.price, tax_rate: l.tax_rate, order_line_id: l.order_line_id }); });
+    ui.from = "Filled in from order " + o.order_number + "."; keep(); draw();
+  }
+  async function addPack(p) {
+    var t = turn;
+    try {
+      var f = await facts([p.pack_id]); if (t !== turn) return; Object.assign(ctx.facts, f);
+      var o = ctx.order && ctx.order.lines.find(function (l) { return l.pack_id === p.pack_id; });
+      form.lines.push(C.makeLine(p, f[p.pack_id], ctx.supplier, o ? { order_line_id: o.order_line_id, price: o.price, tax_rate: o.tax_rate } : {}));
+      ui.search = ""; ui.adding = false; keep(); draw(); if (view !== "receive") return;
+      var boxes = document.querySelectorAll(".item"); boxes[boxes.length - 1].querySelector("input").focus();
+    } catch (e) { ui.problem = e.message; draw(); }
+  }
+  async function setDate(d) {
+    form.document_date = d; ctx.sameDay = d && form.supplier_id ? null : []; keep(); draw();
+    if (!d || !form.supplier_id) return;
+    var id = form.supplier_id;
+    try { var r = await back.deliveriesOn(id, branch, d); if (form.document_date === d && form.supplier_id === id) { ctx.sameDay = r; refresh(); } }
+    catch (e) { ui.problem = e.message; refresh(); }
+  }
+
+  // ---- photo, made small before it is kept or sent
+  async function shrink(file) {
+    var url = URL.createObjectURL(file), img = new Image(); img.src = url; await img.decode();
+    var side = 1600, data;
+    do {
+      var k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas");
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      var g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      for (var q = 0.8; q >= 0.5; q -= 0.1) { data = c.toDataURL("image/jpeg", q); if (data.length * 0.75 <= 204800) break; }
+      side -= 200;
+    } while (data.length * 0.75 > 204800 && side >= 1000);
+    URL.revokeObjectURL(url); return { id: C.uuid(), data: data };
+  }
+  async function addPhotos(files) {
+    for (var i = 0; i < files.length; i++) {
+      try { form.photos.push(await shrink(files[i])); form.document_pending = false; ui.problem = ""; }
+      catch (e) { ui.problem = "That picture could not be opened. Take the photo again."; }
+    }
+    keep(); draw();
+  }
+  function photoBox(photos, add, changed) {
+    return [el("div", { class: "photos" }, photos.map(function (p, i) { return el("figure", {}, el("img", { src: p.data, alt: "Paper, photo " + (i + 1) }), el("button", { class: "link", onclick: function () { photos.splice(i, 1); changed(); } }, "Remove")); })),
+      el("label", { class: "f" }, photos.length ? "Add another page" : "Take or choose a photo", el("input", { type: "file", accept: "image/*", multiple: true, onchange: function (e) { add(Array.from(e.target.files)); } }))];
+  }
+
+  // ---- drawing. draw() rebuilds the page; refresh() only updates messages, so typing is never interrupted.
+  function field(label, obj, key, props) {
+    return el("label", { class: "f" }, label, el("input", Object.assign({ value: obj[key], autocomplete: "off", oninput: function (e) { obj[key] = e.target.value; keep(); refresh(); } }, props)));
+  }
+  var NUM = { inputMode: "decimal" };
+  function draw() {
+    if (view !== "receive") return;
+    var parts = [supplierCard()];
+    if (ctx.supplier && ui.chooseOrder) parts.push(orderCard());
+    else if (ctx.supplier) parts.push(paperCard(), invoiceCard(), itemsCard(), el("div", { id: "checks" }));
+    frame([ui.restored ? el("div", { class: "msg note" }, "We kept the delivery you had not finished. ", el("button", { class: "link", onclick: discard }, "Throw it away")) : null, parts],
+      ctx.supplier && !ui.chooseOrder ? [el("div", { id: "sum", class: "num" }), el("button", { class: "main", id: "save", onclick: save, disabled: saving }, "Save delivery")] : null);
+    refresh();
+  }
+  function supplierCard() {
+    if (ctx.supplier) return el("div", { class: "card row between" }, el("div", {}, el("span", { class: "soft" }, "Supplier"), el("b", { style: "display:block" }, ctx.supplier.name)),
+      el("button", { class: "link", onclick: discard }, "Start again"));
+    var list = el("div", { class: "list" });
+    function fill(q) { list.replaceChildren.apply(list, suppliers.filter(function (s) { return s.name.toLowerCase().includes(q.toLowerCase()); }).map(function (s) { return el("button", { onclick: function () { pickSupplier(s); } }, s.name); })); if (!list.children.length) list.append(msg("note", "No supplier with that name.")); }
+    fill("");
+    return el("div", { class: "card" }, el("h2", {}, "Who is the supplier?"), el("label", { class: "f" }, "Search", el("input", { type: "search", oninput: function (e) { fill(e.target.value); } })), list);
+  }
+  function orderCard() {
+    function go(f) { return function () { f().catch(function (e) { ui.problem = e.message; draw(); }); }; }
+    return el("div", { class: "card" }, el("h2", {}, "Which order is this?"), el("div", { class: "list" }, ctx.orders.map(function (o) {
+      return el("button", { onclick: go(function () { return fillFromOrder(o); }) }, "Order " + o.order_number + ", " + o.lines.length + (o.lines.length === 1 ? " item" : " items") + (o.status === "partially_received" ? " (part received)" : "")); }),
+      el("button", { onclick: go(fillFromLast) }, "No order for this delivery")), ui.problem ? msg("stop", ui.problem) : null);
+  }
+  function paperCard() {
+    return el("div", { class: "card" }, el("h2", {}, "Photo of the paper"),
+      photoBox(form.photos, addPhotos, function () { keep(); draw(); }),
+      form.photos.length ? null : el("label", { class: "tick" }, el("input", { type: "checkbox", checked: form.document_pending, onchange: function (e) { form.document_pending = e.target.checked; keep(); draw(); } }), "Paper not with me"));
+  }
+  function invoiceCard() {
+    var today = C.dubaiToday(), yest = C.dubaiToday(-1), d = form.document_date, other = d && d !== today && d !== yest || ui.pick;
+    ctx.today = today;
+    var b = choice;
+    return el("div", { class: "card" }, el("h2", {}, "The invoice"),
+      field("Document number" + (form.document_pending ? " (leave empty if you do not know it)" : ""), form, "document_number"),
+      el("div", { class: "soft" }, "Date on the invoice"),
+      el("div", { class: "row", style: "margin:4px 0 10px" }, b("Today", d === today && !other, function () { ui.pick = false; setDate(today); }), b("Yesterday", d === yest && !other, function () { ui.pick = false; setDate(yest); }), b("Other date", other, function () { ui.pick = true; setDate(""); })),
+      other ? el("label", { class: "f" }, "Pick the date", el("input", { type: "date", max: today, value: d, onchange: function (e) { setDate(e.target.value); } })) : null,
+      field("Invoice total with tax, AED" + (form.document_pending ? " (leave empty if you do not know it)" : ""), form, "invoice_total", NUM),
+      el("label", { class: "tick" }, el("input", { type: "checkbox", checked: form.paid, onchange: function (e) { form.paid = e.target.checked; keep(); } }), "Already paid"),
+      el("details", { open: !!(form.discount || form.fees || form.additional_charges) }, el("summary", { style: "padding:8px 0" }, "Discount, delivery fee or other charges"),
+        field("Discount, AED", form, "discount", NUM), field("Delivery fee, AED", form, "fees", NUM), field("Other charges, AED", form, "additional_charges", NUM)));
+  }
+  function itemsCard() {
+    return el("div", { class: "card" }, el("h2", {}, "Items"), el("p", { class: "soft", style: "margin:0" }, ui.from || ""), form.lines.map(lineBox),
+      ui.adding ? addBox() : el("button", { onclick: function () { ui.adding = true; draw(); document.getElementById("find").focus(); } }, "Add an item"));
+  }
+  function lineBox(l, i) {
+    var p = packs[l.pack_id], size = C.sizeText(l.pack_base_qty, p.base_unit), got = field("Received", l, "received_qty", NUM);
+    got.querySelector("input").addEventListener("input", function () { l.own_received = true; });
+    var inv = field("On the paper", l, "invoice_qty", Object.assign({ oninput: function (e) {
+      l.invoice_qty = e.target.value; if (!l.own_received) { l.received_qty = e.target.value; got.querySelector("input").value = e.target.value; } keep(); refresh(); } }, NUM));
+    var tax = el("select", { onchange: function (e) { l.tax_rate = e.target.value; l.tax_code = e.target.value === "5" ? "VAT5" : null; keep(); refresh(); } },
+      l.tax_rate === "" ? el("option", { value: "" }, "Choose") : null, el("option", { value: "5" }, "5 %"), el("option", { value: "0" }, "No tax (0 %)")); tax.value = l.tax_rate;
+    return el("div", { class: "item" }, el("div", { class: "row between" }, el("div", { style: "flex:1" }, el("b", {}, p.name), el("span", { class: "soft" }, "Pack of " + size)), el("span", { class: "num", id: "lt" + i })),
+      el("div", { class: "grid" }, inv, got, field("Price (before tax)", l, "price", NUM), el("label", { class: "f" }, "Tax", tax)),
+      el("div", { id: "lm" + i }),
+      ctx.supplier.catch_all ? null : el("div", { id: "lp" + i, hidden: true }, el("label", { class: "f" }, "Is this the new price?", (function () {
+        var s = el("select", { onchange: function (e) { l.price_answer = e.target.value; keep(); refresh(); } }, el("option", { value: "" }, "Choose"), el("option", { value: "new" }, "New price from now on"), el("option", { value: "one_off" }, "This time only")); s.value = l.price_answer; return s; })())),
+      l.owes ? el("div", { class: "grid" }, field("Supplier owes us, AED", l, "credit_expected", NUM), el("label", { class: "f" }, "Why", (function () {
+        var s = el("select", { onchange: function (e) { l.credit_reason = e.target.value; keep(); refresh(); } }, el("option", { value: "" }, "Choose"), C.REASONS.map(function (r) { return el("option", { value: r[0] }, r[1]); })); s.value = l.credit_reason; return s; })())) : null,
+      el("div", { class: "row between" }, el("button", { class: "link", onclick: function () { l.owes = !l.owes; l.credit_expected = ""; l.credit_reason = ""; keep(); draw(); } }, l.owes ? "Supplier owes us nothing" : "Supplier owes us"),
+        el("button", { class: "link", onclick: function () { form.lines.splice(i, 1); keep(); draw(); } }, "Remove")));
+  }
+  function addBox() {
+    var list = el("div", { class: "list" }), own = {}; ctx.own.forEach(function (id) { own[id] = 1; });
+    function fill(q) {
+      q = q.trim().toLowerCase(); var all = Object.values(packs).filter(function (p) { return p.active && (q ? p.name.toLowerCase().includes(q) : own[p.pack_id]); })
+        .sort(function (a, b) { return (own[b.pack_id] || 0) - (own[a.pack_id] || 0) || a.name.localeCompare(b.name) || a.base_qty - b.base_qty; });
+      list.replaceChildren.apply(list, all.slice(0, 25).map(function (p) { return el("button", { onclick: function () { addPack(p); } }, p.name + " - pack of " + C.sizeText(p.base_qty, p.base_unit)); }));
+      if (all.length > 25) list.append(el("p", { class: "soft" }, (all.length - 25) + " more. Type more letters."));
+      if (!all.length) list.append(msg("note", "No item with that name. Ask the owner to add it."));
+    }
+    fill("");
+    return el("div", {}, el("label", { class: "f" }, "Find the item", el("input", { id: "find", type: "search", autocomplete: "off", oninput: function (e) { fill(e.target.value); } })), list, el("button", { onclick: function () { ui.adding = false; draw(); } }, "Close list"));
+  }
+  function refresh() {
+    var box = document.getElementById("checks"); if (!box) return;
+    var r = C.check(form, ctx);
+    form.lines.forEach(function (l, i) {
+      var x = r.record.lines[i], lt = document.getElementById("lt" + i), lp = document.getElementById("lp" + i);
+      lt.textContent = x.invoice_qty !== null && x.invoice_price !== null ? C.money(C.totals([x]).sub_total) : "";
+      if (lp) lp.hidden = !x.price_decision;
+      document.getElementById("lm" + i).replaceChildren.apply(document.getElementById("lm" + i), r.lineMsgs[i].filter(function (m) { return m.kind !== "stop" || ui.tried; }).map(function (m) { return msg(m.kind, m.text.charAt(0).toUpperCase() + m.text.slice(1)); }));
+    });
+    var kids = [];
+    if (ui.problem) kids.push(msg("stop", ui.problem));
+    if (ui.keepNote) kids.push(msg("ask", ui.keepNote));
+    r.asks.forEach(function (a) { kids.push(el("div", { class: "msg ask" }, a.text, el("label", { class: "tick" }, el("input", { type: "checkbox", checked: a.done, onchange: function (e) { if (e.target.checked) form.confirms[a.id] = true; else delete form.confirms[a.id]; keep(); refresh(); } }), a.tick))); });
+    if (ui.tried) r.stops.forEach(function (t) { kids.push(msg("stop", t)); });
+    r.notes.forEach(function (t) { kids.push(msg("note", t)); });
+    box.replaceChildren.apply(box, kids.length ? [el("div", { class: "card" }, el("h2", {}, "Check before saving"), kids)] : []);
+    var diff = r.typed === null ? null : r.typed - r.totals.calc_total;
+    document.getElementById("sum").textContent = "Items with tax: " + C.money(r.totals.calc_total) + (diff === null ? "" : Math.abs(diff) < 0.005 ? "   Matches the paper" : "   Paper: " + C.money(r.typed) + "   Difference: " + C.money(diff));
+    return r;
+  }
+
+  // ---- save
+  async function save() {
+    if (saving) return; saving = true; ui.tried = true; ui.problem = ""; ctx.today = C.dubaiToday(); lock(true);
+    var done = null;
+    try {
+      // look again at what is saved now, in case the other phone was faster
+      var sent = (form.document_date ? await back.deliveriesOn(form.supplier_id, branch, form.document_date) : []); ctx.sameDay = sent;
+      if (form.order_id) { var mine = sent.some(function (d) { return d.client_key === form.client_key; }); if (!mine) await loadSupplier(); }
+      var r = C.check(form, ctx);
+      if (!ui.problem && r.canSave) done = Object.assign(await back.saveDelivery(branch, r.record, form.photos), { record: r.record });
+    } catch (e) { ui.problem = "Not saved. " + e.message + " What you typed is still here; you can tap Save again."; }
+    saving = false; lock(false);
+    if (done) return saved(done);
+    refresh(); document.getElementById("checks").scrollIntoView({ block: "start" });
+  }
+  function lock(on) { document.getElementById("all").disabled = on; var b = document.getElementById("save"); b.disabled = on; b.textContent = on ? "Saving..." : "Save delivery"; }
+  function saved(d) {
+    localStorage.removeItem(draftName()); var name = ctx.supplier.name, r = d.record; fresh(); ui = {}; turn++; loadPapers();
+    frame(el("div", { class: "card" }, el("h2", {}, d.already ? "This delivery was already saved" : "Delivery saved"),
+      el("p", {}, name + ", document " + r.document_number + ", AED " + C.money(r.calc_total)),
+      d.already ? msg("ask", "The first save had worked, so no second delivery was made. If you changed something after that, tell the owner.") : null,
+      r.status === "disputed" ? msg("note", "The owner will look at the differences.") : null,
+      r.document_pending ? msg("note", "The paper still has to be added. You find this delivery under Papers to add.") : null,
+      el("button", { class: "main", id: "next", onclick: draw }, "Next delivery")));
+    document.getElementById("next").focus(); window.scrollTo(0, 0);
+  }
+  function discard() {
+    if (touched() && !confirm("Throw away this delivery? What you typed will be lost.")) return;
+    localStorage.removeItem(draftName()); turn++; fresh(); ui = {}; draw();
+  }
+
+  // ---- papers to add: deliveries saved without their paper, oldest first
+  async function loadPapers() { var b = branch; try { var got = await back.papersToAdd(b); if (b !== branch) return; papers = got; var t = document.querySelectorAll("nav button")[2]; if (t) t.textContent = TITLES.papers + (papers.length ? " (" + papers.length + ")" : ""); return true; } catch (e) { return e; } }
+  async function openPapers(done) {
+    frame(el("div", { class: "card" }, "Loading...")); var r = await loadPapers(); if (view !== "papers" || paper) return;
+    if (r instanceof Error) return frame(el("div", { class: "card" }, msg("stop", r.message), el("button", { onclick: function () { openPapers(); } }, "Try again")));
+    var today = C.dubaiToday();
+    frame([done ? msg("note", done) : null, el("div", { class: "card" }, el("h2", {}, "Papers to add"),
+      papers.length ? el("p", { class: "soft", style: "margin-top:0" }, "Deliveries saved without their paper, oldest first. Tap one to add it.") : el("p", {}, "No paper is missing."),
+      el("div", { class: "list" }, papers.map(function (d) {
+        return el("button", { onclick: function () { paper = { d: d, photos: [], document_number: "", invoice_total: "", confirms: {} }; drawPaper(); } }, el("b", {}, d.supplier_name), el("br"),
+          "Waiting: " + C.ageText(today, d.received_date) + ". Invoice date " + C.dateText(d.document_date) + ", items AED " + C.money(d.calc_total)); })))]);
+  }
+  function drawPaper() {
+    var d = paper.d;
+    function box(label, key, props) { return el("label", { class: "f" }, label, el("input", Object.assign({ value: paper[key], autocomplete: "off", oninput: function (e) { paper[key] = e.target.value; refreshPaper(); } }, props))); }
+    frame([el("div", { class: "card row between" }, el("div", {}, el("b", { style: "display:block" }, d.supplier_name), el("span", { class: "soft" }, "Invoice date " + C.dateText(d.document_date) + ", items with tax AED " + C.money(d.calc_total))),
+        el("button", { class: "link", onclick: function () { go("papers"); } }, "Back to the list")),
+      el("div", { class: "card" }, el("h2", {}, "Photo of the paper"), photoBox(paper.photos, async function (files) {
+        var p = paper; for (var i = 0; i < files.length; i++) { try { p.photos.push(await shrink(files[i])); p.problem = ""; } catch (e) { p.problem = "That picture could not be opened. Take the photo again."; } } if (paper === p) drawPaper(); }, drawPaper)),
+      el("div", { class: "card" }, el("h2", {}, "The invoice"),
+        C.noNumber(d) ? box("Document number", "document_number") : el("p", {}, "Document number: " + d.document_number),
+        d.invoice_total == null ? box("Invoice total with tax, AED", "invoice_total", NUM) : el("p", {}, "Invoice total: AED " + C.money(d.invoice_total))),
+      el("div", { id: "paperChecks" })], el("button", { class: "main", id: "savePaper", onclick: savePaper }, "Save the paper"));
+    refreshPaper();
+  }
+  function askBox(a, confirms, again) { return el("div", { class: "msg ask" }, a.text, el("label", { class: "tick" }, el("input", { type: "checkbox", checked: a.done, onchange: function (e) { if (e.target.checked) confirms[a.id] = true; else delete confirms[a.id]; again(); } }), a.tick)); }
+  function refreshPaper() {
+    var r = C.checkPaper(paper, paper.d), kids = [paper.problem ? msg("stop", paper.problem) : null].concat(r.asks.map(function (a) { return askBox(a, paper.confirms, refreshPaper); }), paper.tried ? r.stops.map(function (t) { return msg("stop", t); }) : []).filter(Boolean);
+    document.getElementById("paperChecks").replaceChildren.apply(document.getElementById("paperChecks"), kids); return r;
+  }
+  function busy(id, on, text) { saving = on; document.getElementById("all").disabled = on; var b = document.getElementById(id); b.disabled = on; b.textContent = text; }
+  async function savePaper() {
+    if (saving) return; paper.tried = true; paper.problem = ""; var r = refreshPaper(), done = null; if (!r.canSave) return document.getElementById("paperChecks").scrollIntoView();
+    busy("savePaper", true, "Saving...");
+    try { done = await back.addPaper(branch, r.record, paper.photos); } catch (e) { paper.problem = "Not saved. " + e.message + " You can tap Save again."; }
+    busy("savePaper", false, "Save the paper");
+    if (!done) { refreshPaper(); return document.getElementById("paperChecks").scrollIntoView(); }
+    var name = paper.d.supplier_name; paper = null; window.scrollTo(0, 0);
+    openPapers(done.already ? "The paper for " + name + " had already been added." : "Paper saved for " + name + "." + (done.status === "disputed" ? " The owner will look at the differences." : ""));
+  }
+
+  // ---- order: supplier, items, review, then the saved order. The basket stays on this phone until it is submitted.
+  function basketName() { return "order-basket:" + back.kind + ":" + me.email + ":" + branch; }
+  function keepBasket() {
+    chip(); ord.keepNote = "";
+    try { if (basket.lines.length) localStorage.setItem(basketName(), JSON.stringify(basket)); else localStorage.removeItem(basketName()); }
+    catch (e) { ord.keepNote = "The phone cannot keep this basket. Do not close this page before submitting."; }
+  }
+  function openOrderScreen() {
+    if (basket.lines.length && !(ord.supplier && ord.supplier.supplier_id === basket.supplier_id)) {
+      var s = suppliers.find(function (x) { return x.supplier_id === basket.supplier_id; });
+      if (s) return loadOrderSupplier(s);
+      ord = { step: "pick", problem: "The basket is for " + basket.supplier_name + ", which is no longer switched on for this branch." };
+    } else if (basket.lines.length && ord.step === "pick" || ord.step === "detail") ord.step = basket.lines.length ? "items" : "pick";
+    if (ord.step === "pick") loadWaiting();
+    drawOrder();
+  }
+  async function loadWaiting() { var t = orderTurn; try { ord.waiting = await back.waitingOrders(branch); } catch (e) { ord.waiting = []; ord.problem = "The list of open orders did not load. " + e.message; } if (t === orderTurn && view === "order" && ord.step === "pick") drawOrder(); }
+  async function loadOrderSupplier(s) {
+    var t = ++orderTurn; ord = { step: "loading", supplier: s }; drawOrder();
+    try {
+      var got = await Promise.all([back.supplierPackIds(s.supplier_id, branch), back.orderHistory(s.supplier_id, branch), s.catch_all ? null : back.lastDelivery(s.supplier_id, branch)]);
+      var own = got[0].filter(function (id) { return packs[id] && packs[id].active; }), old = got[1][0] || got[2];
+      var ids = own.concat(basket.lines.map(function (l) { return l.pack_id; }), old ? old.lines.map(function (l) { return l.pack_id; }) : []).filter(function (id) { return packs[id]; });
+      var f = await back.packFacts(s.supplier_id, branch, Array.from(new Set(ids)));
+      if (t !== orderTurn) return;
+      basket.lines.forEach(function (l) { if (own.indexOf(l.pack_id) < 0) own.push(l.pack_id); if (!l.ask_price) { var n = C.orderLine(packs[l.pack_id], f[l.pack_id], s, l.qty); l.price = n.price; l.ask_price = n.ask_price; } });
+      Object.assign(ord, { step: "items", own: own, facts: f, old: old, oldIsOrder: !!got[1][0], ordered: {} });
+      got[1].forEach(function (o) { o.lines.forEach(function (l) { if (!ord.ordered[l.pack_id]) ord.ordered[l.pack_id] = { qty: l.qty, size: l.pack_base_qty, date: C.dayOf(o.created_at) }; }); });
+      if (!basket.lines.length) { basket = C.newOrder(); basket.supplier_id = s.supplier_id; basket.supplier_name = s.name; }
+    } catch (e) { if (t !== orderTurn) return; ord = { step: "pick", problem: e.message }; loadWaiting(); }
+    if (view === "order") drawOrder();
+  }
+  function emptyBasket() {
+    if (basket.lines.length && !confirm("Empty the basket for " + basket.supplier_name + "?")) return;
+    basket = C.newOrder(); keepBasket(); orderTurn++; ord = { step: "pick" }; loadWaiting(); drawOrder();
+  }
+  function drawOrder() {
+    if (view !== "order") return;
+    var problem = ord.problem ? msg("stop", ord.problem) : null;
+    if (ord.step === "loading") return frame(el("div", { class: "card" }, "Loading " + ord.supplier.name + "..."));
+    if (ord.step === "items") return drawItems(problem);
+    if (ord.step === "review") return drawReview();
+    if (ord.step === "detail") return drawDetail(problem);
+    var list = el("div", { class: "list" }), w = ord.waiting || [], unsent = w.filter(function (o) { return o.sent_state !== "sent"; }).length;
+    function fill(q) { list.replaceChildren.apply(list, suppliers.filter(function (s) { return s.name.toLowerCase().includes(q.toLowerCase()); }).map(function (s) { return el("button", { onclick: function () { loadOrderSupplier(s); } }, s.name); })); if (!list.children.length) list.append(msg("note", "No supplier with that name.")); }
+    fill("");
+    frame([problem, basket.lines.length ? el("div", { class: "card" }, el("button", { onclick: emptyBasket }, "Empty the basket")) : null,
+      w.length ? el("details", { class: "card", id: "waiting" }, el("summary", {}, "Orders waiting for goods: " + w.length + (unsent ? " (" + unsent + " not marked as sent)" : "")), el("div", { class: "list", style: "margin-top:10px" }, w.map(function (o) {
+        return el("button", { onclick: function () { ord.detail = o; ord.step = "detail"; ord.fresh = ord.already = false; ord.said = ord.reason = ""; ord.cancelling = false; drawOrder(); } }, el("b", {}, o.supplier_name), el("br"),
+          "Order " + o.order_number + (o.expected_delivery ? ", for " + C.dateText(o.expected_delivery) : "") + (o.status === "partially_received" ? ", part received" : "") + (o.sent_state === "sent" ? ", sent" : ", not marked as sent")); }))) : null,
+      basket.lines.length ? null : el("div", { class: "card" }, el("h2", {}, "Which supplier do you order from?"), el("label", { class: "f" }, "Search", el("input", { type: "search", oninput: function (e) { fill(e.target.value); } })), list)]);
+  }
+  function setQty(p, text) {
+    var i = basket.lines.findIndex(function (l) { return l.pack_id === p.pack_id; }), none = text.trim() === "" || C.parseNum(text, 4) === 0;
+    if (none) { if (i >= 0) basket.lines.splice(i, 1); } else if (i >= 0) basket.lines[i].qty = text; else basket.lines.push(C.orderLine(p, ord.facts[p.pack_id], ord.supplier, text));
+    keepBasket(); itemsBar();
+  }
+  function checked() { return C.checkOrder(basket, { today: C.dubaiToday(), supplier: ord.supplier, packs: packs, facts: ord.facts }); }
+  function itemsBar() { var n = basket.lines.length; document.getElementById("osum").textContent = n ? n + (n === 1 ? " item" : " items") + ", AED " + C.money(checked().totals.sub_total) + " before tax" : "Type how many packs you need."; document.getElementById("review").disabled = !n; }
+  function lastText(p) {
+    var o = ord.ordered[p.pack_id], d = ord.facts[p.pack_id] && ord.facts[p.pack_id].last;
+    if (o && o.size === p.base_qty) return "Last ordered: " + C.qtyText(o.qty) + " on " + C.dateText(o.date);
+    if (d && d.pack_base_qty === p.base_qty) return "Last received: " + C.qtyText(d.qty) + " on " + C.dateText(d.date);
+    return "Not bought here before";
+  }
+  function lastDay(id) { var o = ord.ordered[id], d = ord.facts[id] && ord.facts[id].last; return o ? o.date : d ? d.date : ""; }
+  function drawItems(problem) {
+    var list = el("div"), old = ord.old, own = ord.own.slice().sort(function (a, b) { return lastDay(b).localeCompare(lastDay(a)) || packs[a].name.localeCompare(packs[b].name) || packs[a].base_qty - packs[b].base_qty; });
+    function row(id) {
+      var p = packs[id], l = basket.lines.find(function (x) { return x.pack_id === id; }), view1 = C.orderLine(p, ord.facts[id], ord.supplier, "1");
+      return el("div", { class: "item row between" }, el("div", { style: "flex:1;min-width:0" }, el("b", {}, p.name), el("div", { class: "soft" }, "Pack of " + C.sizeText(p.base_qty, p.base_unit) + ", " + (view1.ask_price ? "price not known" : "AED " + view1.price)), el("div", { class: "soft" }, lastText(p))),
+        el("label", { class: "f", style: "width:92px;margin:0" }, "Packs", el("input", Object.assign({ value: l ? l.qty : "", autocomplete: "off", "aria-label": "Packs of " + p.name, oninput: function (e) { setQty(p, e.target.value); } }, NUM))));
+    }
+    function fill(q) {
+      q = q.trim().toLowerCase(); var kids = own.filter(function (id) { return packs[id].name.toLowerCase().includes(q); }).map(row);
+      if (q) { var more = Object.values(packs).filter(function (p) { return p.active && own.indexOf(p.pack_id) < 0 && p.name.toLowerCase().includes(q); }).sort(function (a, b) { return a.name.localeCompare(b.name) || a.base_qty - b.base_qty; });
+        if (more.length) kids.push(el("div", { class: "item" }, el("p", { class: "soft", style: "margin-top:0" }, "Not on this supplier's list:"), el("div", { class: "list" }, more.slice(0, 15).map(function (p) { return el("button", { onclick: function () { addOther(p); } }, "Add " + p.name + " - pack of " + C.sizeText(p.base_qty, p.base_unit)); })), more.length > 15 ? el("p", { class: "soft" }, (more.length - 15) + " more. Type more letters.") : null)); }
+      if (!kids.length) kids.push(msg("note", q ? "No item with that name. Ask the owner to add it." : "This supplier has no items listed. Search for the item above."));
+      list.replaceChildren.apply(list, kids);
+    }
+    fill("");
+    frame([problem, el("div", { class: "card row between" }, el("div", {}, el("span", { class: "soft" }, "Order from"), el("b", { style: "display:block" }, ord.supplier.name)), el("button", { class: "link", onclick: emptyBasket }, "Change supplier")),
+      old ? el("div", { class: "card" }, el("button", { style: "width:100%", onclick: repeat }, "Repeat last " + (ord.oldIsOrder ? "order (" + C.dateText(C.dayOf(old.created_at)) : "delivery (" + C.dateText(old.document_date)) + ")"), ord.left && ord.left.length ? msg("ask", "Not repeated: " + ord.left.join(", ") + ".") : null) : null,
+      el("div", { class: "card" }, el("h2", {}, "Items"), el("label", { class: "f" }, "Search", el("input", { type: "search", autocomplete: "off", oninput: function (e) { fill(e.target.value); } })), list)],
+      [el("div", { id: "osum", class: "num" }), el("button", { class: "main", id: "review", onclick: function () { ord.step = "review"; ord.tried = false; ord.problem = ""; window.scrollTo(0, 0); drawOrder(); } }, "Review order")]);
+    itemsBar();
+  }
+  function repeat() {
+    if (basket.lines.length && !confirm("Replace what is in the basket with the last " + (ord.oldIsOrder ? "order?" : "delivery?"))) return;
+    var r = C.repeatLines(ord.old, packs, ord.facts, ord.supplier); basket.lines = r.lines; basket.confirms = {}; ord.left = r.left;
+    r.lines.forEach(function (l) { if (ord.own.indexOf(l.pack_id) < 0) ord.own.push(l.pack_id); }); keepBasket(); drawOrder();
+  }
+  async function addOther(p) {
+    var t = orderTurn; try { var f = await back.packFacts(ord.supplier.supplier_id, branch, [p.pack_id]); if (t !== orderTurn || ord.own.indexOf(p.pack_id) >= 0) return; Object.assign(ord.facts, f); ord.own.push(p.pack_id); basket.lines.push(C.orderLine(p, f[p.pack_id], ord.supplier, "1")); ord.problem = ""; keepBasket(); }
+    catch (e) { ord.problem = e.message; } if (ord.step === "items") drawOrder();
+  }
+  // Review: the bottom bar holds only "Back to items", in the place where Review was. Submit has its own bar in the page.
+  function drawReview() {
+    var today = C.dubaiToday(), tomorrow = C.dubaiToday(1), d = basket.expected_delivery, other = d && d !== today && d !== tomorrow || ord.pick, rule = C.supplierRule(ord.supplier, d);
+    function setDay(v, pick) { basket.expected_delivery = v; ord.pick = pick; keepBasket(); drawOrder(); }
+    frame([el("div", { class: "card" }, el("h2", {}, "Check your order to " + ord.supplier.name), basket.lines.map(function (l, i) {
+        var p = packs[l.pack_id], tax = null;
+        if (l.ask_tax) { tax = el("select", { onchange: function (e) { l.tax_rate = e.target.value; l.tax_code = e.target.value === "5" ? "VAT5" : null; keepBasket(); refreshReview(); } }, el("option", { value: "" }, "Choose"), el("option", { value: "5" }, "5 %"), el("option", { value: "0" }, "No tax (0 %)")); tax.value = l.tax_rate; }
+        return el("div", { class: "item" }, el("div", { class: "row between" }, el("div", { style: "flex:1" }, el("b", {}, p.name), el("span", { class: "soft" }, l.qty + " x pack of " + C.sizeText(l.pack_base_qty, p.base_unit) + (l.ask_price ? "" : ", AED " + l.price + " each"))), el("span", { class: "num", id: "ot" + i })),
+          l.ask_price || l.ask_tax ? el("div", { class: "grid" }, l.ask_price ? el("label", { class: "f" }, "Price of one pack (before tax)", el("input", Object.assign({ value: l.price, autocomplete: "off", oninput: function (e) { l.price = e.target.value; keepBasket(); refreshReview(); } }, NUM))) : null, tax ? el("label", { class: "f" }, "Tax", tax) : null) : null); }),
+        el("div", { class: "item num", id: "ototals" })),
+      el("div", { class: "card" }, el("h2", {}, "Delivery"), el("div", { class: "row", style: "margin:4px 0 10px" }, choice("Today", d === today && !other, function () { setDay(today, false); }), choice("Tomorrow", d === tomorrow && !other, function () { setDay(tomorrow, false); }), choice("Other date", other, function () { setDay("", true); })),
+        other ? el("label", { class: "f" }, "Pick the date", el("input", { type: "date", min: today, value: d, onchange: function (e) { setDay(e.target.value, true); } })) : null,
+        rule ? el("p", { id: "rule" }, rule) : null,
+        el("label", { class: "f" }, "Note for the supplier (you can leave it empty)", el("input", { value: basket.note, maxLength: 300, autocomplete: "off", oninput: function (e) { basket.note = e.target.value; keepBasket(); } }))),
+      el("div", { class: "card", id: "recipient" }, C.recipientLine(ord.supplier)),
+      el("div", { id: "ochecks" }),
+      el("div", { class: "submitbar" }, el("div", { class: "num", id: "ototal" }), el("button", { class: "main", id: "submit", onclick: submit }, "Submit order"))],
+      el("button", { style: "width:100%", id: "backItems", onclick: function () { if (saving) return; ord.step = "items"; ord.problem = ""; drawOrder(); } }, "Back to items"));
+    refreshReview();
+  }
+  function refreshReview() {
+    var r = checked(), t = r.totals, box = document.getElementById("ochecks"), open = r.record.lines.filter(function (l) { return !l.price || l.tax_rate === null; }).length;
+    r.record.lines.forEach(function (l, i) { document.getElementById("ot" + i).textContent = l.qty && l.price ? C.money(C.totals([{ invoice_qty: l.qty, invoice_price: l.price, tax_rate: 0 }]).sub_total) : ""; });
+    document.getElementById("ototals").replaceChildren(el("div", {}, "Sub-total: AED " + C.money(t.sub_total)), el("div", {}, "Tax: AED " + C.money(t.tax_total)), el("b", {}, "Total: AED " + C.money(t.total)), open ? msg("ask", open + (open === 1 ? " item has" : " items have") + " no price or tax yet, so the total is not complete.") : "");
+    document.getElementById("ototal").textContent = "Total with tax: AED " + C.money(t.total);
+    box.replaceChildren.apply(box, [ord.problem ? msg("stop", ord.problem) : null, ord.keepNote ? msg("ask", ord.keepNote) : null].concat(r.asks.map(function (a) { return askBox(a, basket.confirms, function () { keepBasket(); refreshReview(); }); }), ord.tried ? r.stops.map(function (x) { return msg("stop", x); }) : []).filter(Boolean));
+    return r;
+  }
+  async function submit() {
+    if (saving) return; ord.tried = true; ord.problem = ""; var r = refreshReview(), done = null, box = document.getElementById("ochecks");
+    if (!r.canSave) return box.scrollIntoView({ block: "center" });
+    busy("submit", true, "Saving...");
+    try { done = await back.saveOrder(branch, r.record); } catch (e) { ord.problem = "Not confirmed. " + e.message + " Your basket is still here; tap Submit again. It cannot be saved twice."; }
+    busy("submit", false, "Submit order");
+    if (!done) { refreshReview(); return box.scrollIntoView({ block: "center" }); }
+    basket = C.newOrder(); keepBasket(); orderTurn++; ord = { step: "detail", detail: done.order, fresh: true, already: done.already }; drawOrder(); window.scrollTo(0, 0);
+  }
+  function drawDetail(problem) {
+    var o = ord.detail, text = C.orderText(o, packs), off = o.status === "cancelled", s = suppliers.find(function (x) { return x.supplier_id === o.supplier_id; });
+    async function act(f) { if (saving) return; saving = true; document.getElementById("all").disabled = true; ord.problem = ""; try { ord.detail = await f(); } catch (e) { ord.problem = "Not saved. " + e.message; } saving = false; drawOrder(); }
+    var area = el("textarea", { readOnly: true, "aria-label": "Order text" }); area.value = text;
+    frame([problem, el("div", { class: "card" }, el("h2", {}, off ? "Order cancelled" : ord.already ? "This order was already submitted" : ord.fresh ? "Order submitted" : "Order " + o.order_number),
+        ord.already ? msg("ask", "The first tap had worked, so no second order was made. If you changed something after that, check the text below.") : null,
+        off ? el("p", {}, o.sent_state === "sent" ? "This order was marked as sent. Tell the supplier it is cancelled: share the text below." : "This order was not marked as sent.") : s ? el("p", {}, C.recipientLine(s)) : null, area,
+        el("button", { class: "main", id: "share", style: "width:100%;margin-top:10px", onclick: async function () {
+          var r = await C.shareText(text, navigator); if (r === "failed") { area.focus(); area.select(); }
+          ord.said = { shared: "Handed to the app you chose. Tick the box below once it is sent.", copied: "Copied. Paste it in your message to the supplier.", stopped: "", failed: "Copying did not work. The text is selected: copy it yourself." }[r]; document.getElementById("said").textContent = ord.said; } }, navigator.share ? "Share this text" : "Copy this text"),
+        el("p", { id: "said", role: "status", class: "soft" }, ord.said || ""),
+        off ? null : el("label", { class: "tick" }, el("input", { type: "checkbox", id: "sent", checked: o.sent_state === "sent", onchange: function (e) { var on = e.target.checked; act(function () { return back.markSent(o.order_id, on); }); } }), "I sent this order to the supplier")),
+      off ? null : o.status === "partially_received" ? el("p", { class: "soft" }, "Goods have arrived for this order, so it cannot be cancelled.") : el("div", { class: "card" }, ord.cancelling
+        ? [el("label", { class: "f" }, "Why is this order cancelled?", el("input", { id: "reason", value: ord.reason || "", maxLength: 300, autocomplete: "off", oninput: function (e) { ord.reason = e.target.value; } })),
+          el("div", { class: "row" }, el("button", { id: "cancelYes", onclick: function () { act(function () { return back.cancelOrder(o.order_id, ord.reason); }); } }, "Yes, cancel the order"), el("button", { onclick: function () { ord.cancelling = false; drawOrder(); } }, "Keep the order"))]
+        : el("button", { class: "link", id: "cancel", onclick: function () { ord.cancelling = true; drawOrder(); document.getElementById("reason").focus(); } }, "Cancel this order")),
+      el("button", { style: "width:100%", id: "nextOrder", onclick: function () { ord = { step: "pick" }; openOrderScreen(); window.scrollTo(0, 0); } }, "Back to orders")]);
+  }
+  start();
+})();
+</script>
+</body>
+</html>
