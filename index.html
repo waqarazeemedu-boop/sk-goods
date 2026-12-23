@@ -667,7 +667,7 @@ async function createLive(cfg) {
       (await get(db.rpc("usual_prices", { p_supplier: supplierId, p_branch: branch, p_packs: packIds }))).forEach(function (u) { out[u.pack_id].usual = { base_price: Number(u.base_price), basis: u.basis }; });
       (await get(db.from("supplier_item").select("*").eq("supplier_id", supplierId).eq("location_id", branch).eq("active", true).in("pack_id", packIds))).forEach(function (r) { out[r.pack_id].row = r; });
       function lastLines(ids, n) { return get(db.from("delivery_line").select("pack_id, invoice_price, expected_price, received_qty, tax_rate, pack_base_qty, price_change(decision), delivery!inner(supplier_id, location_id, status, document_date)")
-        .in("pack_id", ids).eq("delivery.supplier_id", supplierId).eq("delivery.location_id", branch).neq("delivery.status", "discarded").order("delivery_line_id", { ascending: false }).limit(n)); }
+        .in("pack_id", ids).eq("delivery.supplier_id", supplierId).eq("delivery.location_id", branch).neq("delivery.status", "discarded").order("delivery(document_date)", { ascending: false }).order("delivery_line_id", { ascending: false }).limit(n)); }   // newest paper first: an old paper keyed late has the highest line numbers
       function keepLast(l) { if (out[l.pack_id].last) return; lineOut(l); out[l.pack_id].last = { price: l.price, tax_rate: l.tax_rate, pack_base_qty: l.pack_base_qty, qty: l.received_qty, date: l.delivery.document_date }; }
       // one question for all packs; only packs older than the newest 500 lines are asked one by one
       var recent = await lastLines(packIds, 500); recent.forEach(keepLast);
