@@ -599,14 +599,16 @@ async function createLive(cfg) {
     s.onload = ok; s.onerror = function () { bad(new Error("Could not load. Check the internet connection.")); }; document.head.appendChild(s);
   });
   var sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey), db = sb.schema("purchasing"), BUCKET = "delivery-photos";
-  async function get(q) { var r = await q; if (r.error) throw new Error(r.error.message); return r.data; }
+  // A request that never reached the server comes back in the browser's own words ("Failed to fetch"). Say it plainly.
+  function plain(m) { m = String(m || "Something went wrong."); return /failed to fetch|networkerror|load failed|network connection was lost|internet connection appears to be offline|network request failed|fetch failed/i.test(m) ? "Could not reach the server. Check the internet connection and try again." : m; }
+  async function get(q) { var r; try { r = await q; } catch (e) { throw new Error(plain(e && e.message)); } if (r.error) throw new Error(plain(r.error.message)); return r.data; }
   async function upload(branch, month, key, photos) {
     var paths = [];
     for (var i = 0; i < photos.length; i++) {
       var path = branch + "/" + month + "/" + key + "/" + photos[i].id + ".jpg";
       var blob = await (await fetch(photos[i].data)).blob();
-      var up = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg", upsert: false });
-      if (up.error && !/exists|duplicate/i.test(up.error.message)) throw new Error("The photo did not upload. " + up.error.message);
+      var up; try { up = await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg", upsert: false }); } catch (e) { up = { error: e }; }
+      if (up.error && !/exists|duplicate/i.test(up.error.message)) throw new Error("The photo did not upload. " + plain(up.error.message));
       paths.push(path);                       // "already there" is a retry of the same photo
     }
     return paths;
@@ -620,8 +622,8 @@ async function createLive(cfg) {
     // Email and password only. No sign-up here: the owner makes the users.
     signIn: async function (email, password) {
       email = String(email || "").trim().toLowerCase(); if (!email || !password) throw new Error("Type your email and your password.");
-      var r = await sb.auth.signInWithPassword({ email: email, password: password });
-      if (r.error) throw new Error(r.error.code === "invalid_credentials" || /invalid login credentials/i.test(r.error.message) ? "The email or the password is wrong. If you forgot the password, ask the owner." : r.error.message);
+      var r; try { r = await sb.auth.signInWithPassword({ email: email, password: password }); } catch (e) { r = { error: e }; }
+      if (r.error) throw new Error(r.error.code === "invalid_credentials" || /invalid login credentials/i.test(r.error.message) ? "The email or the password is wrong. If you forgot the password, ask the owner." : plain(r.error.message));
       return await this.session();
     },
     session: async function () {
