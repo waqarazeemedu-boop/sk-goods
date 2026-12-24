@@ -45,8 +45,11 @@ button.link, .row > button.link { flex:none; border:0; background:none; text-dec
 .bar > div { max-width:596px; margin:0 auto; }
 .bar .main { width:100%; margin-top:8px; }
 .num { font-variant-numeric:tabular-nums; }
-nav { display:flex; gap:6px; max-width:620px; margin:0 auto; padding:10px 12px 0; }
-nav button { flex:1 1 0; padding:6px 4px; }
+nav { display:flex; flex-wrap:wrap; gap:6px; max-width:620px; margin:0 auto; padding:10px 12px 0; }
+nav button { flex:1 1 auto; padding:6px 8px; }
+.boxes label.f { display:flex; flex-direction:column; justify-content:flex-end; }
+input.bad { border:2px solid var(--stop); background:var(--stopbg); }
+[hidden] { display:none !important; }
 .chip { display:block; margin:8px auto 0; border-radius:23px; background:#e4efe8; border-color:var(--go); }
 .chip[hidden] { display:none; }
 .submitbar { border:2px solid var(--go); border-radius:8px; background:#fff; padding:14px; margin:28px 0 12px; }
@@ -81,6 +84,10 @@ var Core = (function () {
     var n = Number(s);
     return n < 1e9 ? n : null;
   }
+  // Quantities only: parseNum takes a comma as a thousands mark and would read 0,250 as 250. Money keeps parseNum as it is.
+  var NO_COMMA = "No comma. Use a point for decimals.";
+  function hasComma(text) { return /[,\u060C\u066C]/.test(String(text == null ? "" : text)); }
+  function parseQty(text) { return hasComma(text) ? null : parseNum(text, 4); }
   function cents(n) { return Math.round((n || 0) * 100); }
   function lineCents(qty, price) { return Math.round(Math.round(qty * 1e4) * cents(price) / 1e4); }
   function taxCents(lineC, rate) { return Math.round(lineC * Math.round((rate || 0) * 100) / 1e4); }
@@ -160,9 +167,9 @@ var Core = (function () {
     form.lines.forEach(function (l) {
       var p = ctx.packs[l.pack_id], name = p.name, size = sizeText(l.pack_base_qty, p.base_unit), msgs = [], reasons = [], big = false;
       function lstop(t) { msgs.push({ kind: "stop", text: t }); stop(name + ": " + t); }
-      var iq = parseNum(l.invoice_qty, 4), rq = parseNum(l.received_qty, 4), pr = parseNum(l.price, 2);
-      if (iq === null) lstop("type the quantity on the paper.");
-      if (rq === null) lstop("type the quantity received (0 if none came).");
+      var iq = parseQty(l.invoice_qty), rq = parseQty(l.received_qty), pr = parseNum(l.price, 2);
+      if (hasComma(l.invoice_qty)) lstop("quantity on the paper: " + NO_COMMA); else if (iq === null) lstop("type the quantity on the paper.");
+      if (hasComma(l.received_qty)) lstop("quantity received: " + NO_COMMA); else if (rq === null) lstop("type the quantity received (0 if none came).");
       if (pr === null) lstop("type the price for one pack of " + size + " (up to 2 decimals).");
       if (iq === 0 && rq === 0) lstop("both quantities are 0. Remove the item if it did not come.");
       if (l.tax_rate === "" || l.tax_rate == null) lstop("choose the tax.");
@@ -325,10 +332,10 @@ var Core = (function () {
     if (!ctx.supplier) stops.push("Choose the supplier.");
     if (!o.lines.length) stops.push("Add at least one item.");
     o.lines.forEach(function (l) {
-      var p = ctx.packs[l.pack_id], size = sizeText(l.pack_base_qty, p.base_unit), q = parseNum(l.qty, 4), pr = parseNum(l.price, 2);
+      var p = ctx.packs[l.pack_id], size = sizeText(l.pack_base_qty, p.base_unit), q = parseQty(l.qty), pr = parseNum(l.price, 2);
       function lstop(t) { stops.push(p.name + ": " + t); }
       if (!p.active) lstop("this item is switched off. Remove it.");
-      if (!q) lstop("type how many packs.");
+      if (hasComma(l.qty)) lstop("quantity: " + NO_COMMA); else if (!q) lstop("type how many packs.");
       if (!pr) lstop("type the price for one pack of " + size + ". Ask the supplier if you do not know it.");
       if (l.tax_rate === "" || l.tax_rate == null) lstop("choose the tax.");
       if (pr && ctx.supplier && !ctx.supplier.catch_all) {
@@ -399,6 +406,367 @@ var Core = (function () {
     try { await nav.clipboard.writeText(text); return "copied"; } catch (e) { return "failed"; }
   }
 
+  // ---- count and waste: rules shared by the page, the practice back end and the tests
+  var BACK_DAYS = 2, NO_CATEGORY = "Uncategorized", MAX_BASE = 1e9;      // the table holds 10 digits before the point; far more than any stock
+  var BIG = { g: 500, ml: 500, pc: 5000, pack: 500 };                    // Kg, L, pieces, packs: a bigger number is asked about
+  var WASTE_TYPES = ["Expired", "Excess", "Spoilage", "Left Over - End of Day", "Staff meals", "Complimentary Wastages"], WASTE_LINES = 10, REMARKS_LENGTH = 200;
+  // Cooked food by name, most used first: [name, kind, unit]. From waste-names.json.
+  var COOKED = [
+    ["Jumbo Aloo Samosa Single","dish","pc"],["Biryani Rice","half-finished","g"],["Chicken Keema Samosa Single","dish","pc"],["Pori Single","dish","pc"],
+    ["Biryani Rice Half","dish","pc"],["Chicken Korma Single","dish","pc"],["Karachi Haleem Single","dish","pc"],["Chicken Dum Biryani","half-finished","g"],
+    ["Beef Seekh Kebab Half","dish","pc"],["Malai Boti Half","dish","pc"],["Biryani Rice Rider","dish","pc"],["Chicken Karahi Single","dish","pc"],
+    ["Pakoray","half-finished","g"],["Biryani Rice Full","dish","pc"],["Chicken Keema Samosa Dozen","dish","pc"],["Pori","half-finished","g"],
+    ["Biryani Rice Single","dish","pc"],["Chicken Bihari Half","dish","pc"],["Chicken Keema Samosa","half-finished","g"],["Chicken Korma Double","dish","pc"],
+    ["Chicken Shami Kabab","half-finished","g"],["Jumbo Aloo Samosa","half-finished","g"],["Chicken Dum Biryani Full","dish","pc"],["Chicken Keema","half-finished","g"],
+    ["Chicken Kofta","half-finished","g"],["Chicken Reshmi Kabab Single","dish","pc"],["Dal Chana Half","dish","pc"],["Dal Mix - Single","dish","pc"],
+    ["Lamb Chop Single","dish","pc"],["Mutton Korma Single","dish","pc"],["Lahori Chana","half-finished","g"],["Lahori chana - Half","dish","pc"],
+    ["Lahori chana - Single","dish","pc"],["Pakoray","dish","pc"],["Pakoray - SF","half-finished","g"],["Vegetable Biryani Family","dish","pc"],
+    ["Beef Behari Half","dish","pc"],["Beef Nehari Single","dish","pc"],["Beef Seekh Kebab Full","dish","pc"],["Chicken Chapli Kabab Single","dish","pc"],
+    ["Chicken Dum Biryani Family","dish","pc"],["Chicken Dum Biryani Single","dish","pc"],["Chicken Karahi","half-finished","g"],["Chicken Keema Samosa 3 Piece","dish","pc"],
+    ["Chicken Reshmi Kabab","half-finished","g"],["Chicken Tikka - SF","half-finished","g"],["Malai Boti Full","dish","pc"],["Mixed Dal","half-finished","g"],
+    ["Shahi Tokray Single","dish","pc"],["Vegetable Biryani","half-finished","g"],["Zeera Rice Single","dish","pc"],["Aloo Tarkari","half-finished","g"],
+    ["Beef Biryani Double","dish","pc"],["Beef Seekh Kebab Single","dish","pc"],["Chicken 65 Single","dish","pc"],["Chicken Dum Biryani Double","dish","pc"],
+    ["Chicken Handi Family","dish","pc"],["Chicken Handi Single","dish","pc"],["Chicken Karahi Double","dish","pc"],["Chicken Reshmi Kebab Full","dish","pc"],
+    ["Chicken Tikka Biryani Half","dish","pc"],["Chicken Tikka Full","dish","pc"],["Chicken Tikka Single","dish","pc"],["Dal Chana Single","dish","pc"],
+    ["Dal mash - Double","dish","pc"],["Dal mash - Single","dish","pc"],["Green Chili Paste","half-finished","g"],["Gulab Jamun","half-finished","g"],
+    ["Jalaybi","half-finished","g"],["Karachi Haleem Double","dish","pc"],["Kheer","half-finished","g"],["Kheer Single","dish","pc"],
+    ["Lamb Chop - SF","half-finished","g"],["Mix Vegetable Single","dish","pc"],["Mutton Karahi Single","dish","pc"],["Mutton Korma Double","dish","pc"],
+    ["Paratha Single","dish","pc"],["Patisa","half-finished","g"],["Shahi Tokray","half-finished","g"],["Signature Mutton Biryani Double","dish","pc"],
+    ["Zarda Family","dish","pc"],["Zeera Rice - Double","dish","pc"]];
+  var WASTE_BIG = { g: 30, ml: 30, pc: 50 }, WASTE_DAYS = 14, TIME_LIMIT = 20000;      // Kg, L, pieces; days in the list; milliseconds for one request
+  var TWO_OPEN = "Two counts are open for this branch. Keep one.", NOT_KNOWN = "Not known if this was saved. Press Save again: nothing can be stored twice.";
+  var CLEAR_UNKNOWN = "It is not known if these lines were saved. If you clear and type them again they can be stored twice. Clear anyway?";
+  var SIGN_IN_AGAIN = "Please sign in again, then press Save again.", SIGN_OUT_FAILED = "Sign out did not work. You are still signed in on this phone. Try again.", SUBMIT_UNKNOWN = "Not known if the count was submitted.", DISCARD_UNKNOWN = "Not known if the count was discarded.";
+  var NO_SUMMARY = "The count is submitted. The summary could not be read. Open it under \"Last counts\" when the connection is back.";
+  var DIFFERS = "What is saved differs from this screen. Nothing was submitted.";
+
+  function unitName(u) { return u === "g" ? "Kg" : u === "ml" ? "L" : "pc"; }
+  function unitSize(u) { return u === "pc" ? 1 : 1000; }
+  function round4(n) { return Math.round(n * 1e4) / 1e4; }
+  function amountText(baseQty, unit) { return String(+(baseQty / unitSize(unit)).toFixed(7)) + " " + unitName(unit); }
+  function same(a, b) { return a == null || b == null ? a == null && b == null : Math.abs(a - b) < 1e-6; }
+  function nItems(n) { return n + (n === 1 ? " item" : " items"); }
+  /* The same back end, but a call without an answer after 20 seconds is cancelled and counts as not answered. Used by Count and Waste only.
+     Every call gets { signal, person } as its last argument: signal is cancelled at the limit, person is whose numbers these are.
+     end() cancels what is still running and refuses every later call: after "Sign out" nothing of this person is sent. */
+  function canceller() { if (typeof AbortController === "function") return new AbortController(); var s = { aborted: false }; return { signal: s, abort: function () { s.aborted = true; } }; }
+  function limited(back, wait, stop, person) {
+    var out = {}, open = [], ended = false; wait = wait || function (f, ms) { return setTimeout(f, ms); }; stop = stop || function (t) { clearTimeout(t); };
+    Object.keys(back).forEach(function (k) { if (typeof back[k] !== "function") return;
+      out[k] = function () {
+        if (ended) return Promise.reject(new Error("Please sign in."));
+        var c = canceller(), args = Array.prototype.slice.call(arguments).concat([{ signal: c.signal, person: person ? person() : null }]), timer; open.push(c);
+        return Promise.race([back[k].apply(back, args), new Promise(function (ok, bad) {
+          c.fail = function (text) { var e = new Error(text); e.noAnswer = true; c.abort(); bad(e); };
+          timer = wait(function () { c.fail("The server did not answer. Check the internet connection and try again."); }, TIME_LIMIT); })]).finally(function () { stop(timer); open.splice(open.indexOf(c), 1); }); }; });
+    out.end = function () { ended = true; open.slice().forEach(function (c) { c.fail("Please sign in."); }); };
+    return out;
+  }
+  function noAnswer(e) { return !!e.noAnswer || /^Could not reach the server/.test(e.message); }
+  // The question for a day that is not today. The tick belongs to that day.
+  function dayAsk(text, day, confirms) { var id = "day:" + day; return { id: id, text: text, tick: "Yes, that is right", done: !!(confirms || {})[id] }; }
+  function startAsk(day, today, confirms) { return checkDay(day, today) || day === today ? null : dayAsk("This count will be dated " + dateText(day) + ", not today. Is that right?", day, confirms); }
+  // A second count for a day that already has a submitted one. recent: the last submitted counts of the branch.
+  function againAsk(day, today, recent, confirms) {
+    var id = "again:" + day; if (checkDay(day, today) || !(recent || []).some(function (c) { return c.count_date === day; })) return null;
+    return { id: id, text: "A count for " + dateText(day) + " is already submitted. Start a second count for the same day?", tick: "Yes, start a second count for " + dateText(day), done: !!(confirms || {})[id] };
+  }
+  function discardText(day, n, here, red) {      // here: numbers for this count that are only on this phone; red: items not in n, with a red box and an earlier number stored
+    return "Count of " + dateText(day) + ", items counted: " + n + (red ? " and " + red + " with a red box" : "") + ". " + (here ? here + (here === 1 ? " number typed on this phone for this count is not saved. Discard the count and lose it?" : " numbers typed on this phone for this count are not saved. Discard the count and lose them?") : "Discard this draft? The numbers in it will not be used.");
+  }
+  function checkDay(day, today) {          // empty text = fine
+    if (!/^\d{4}-\d\d-\d\d$/.test(day || "")) return "Choose the date.";
+    if (day > today) return "The date is in the future.";
+    if (day < addDays(today, -BACK_DAYS)) return "The date is more than " + BACK_DAYS + " days back.";
+    return "";
+  }
+  // One typed box. kind: g, ml, pc or pack. Empty is not an error and not a zero.
+  function readBox(text, kind) {
+    var s = String(text == null ? "" : text).trim(), d = kind === "pc" ? 0 : kind === "pack" ? 2 : 3;
+    if (!s) return { empty: true, value: null, error: "" };
+    if (hasComma(s)) return { empty: false, value: null, error: NO_COMMA };
+    var n = parseNum(s, d);
+    return { empty: false, value: n, error: n !== null ? "" : /^[-\u2212\u2013]/.test(s) ? "A number cannot be below zero." : d ? "Numbers only, up to " + d + " decimals." : "Whole numbers only." };
+  }
+  // Items as both back ends give them: tidy names, packs in number order; two items with one name get their number behind it.
+  function tidyItems(items) {
+    var n = {}, live = {}; items.forEach(function (i) { i.name = i.name.trim(); i.category = String(i.category || "").trim() || NO_CATEGORY; n[i.name] = (n[i.name] || 0) + 1; if (i.active) live[i.name] = (live[i.name] || 0) + 1; i.packs.sort(function (a, b) { return a.pack_id - b.pack_id; }); });
+    items.forEach(function (i) { if ((i.active ? live : n)[i.name] > 1) i.name += " (no. " + i.item_id + ")"; });
+    return items;
+  }
+  function groupItems(items) {
+    var by = {}; items.forEach(function (i) { (by[i.category] = by[i.category] || []).push(i); });
+    return Object.keys(by).map(function (c) { return { name: c, items: by[c].sort(function (a, b) { return a.name.localeCompare(b.name); }) }; })
+      .sort(function (a, b) { return (a.name === NO_CATEGORY) - (b.name === NO_CATEGORY) || b.items.length - a.items.length || a.name.localeCompare(b.name); });
+  }
+  // The pack a price is asked for: the preferred one, else the lowest number; a pack no longer in use only when the item has no other.
+  function pricePack(item) { var a = item.packs.filter(function (p) { return p.active !== false; }); if (!a.length) a = item.packs; return a.find(function (p) { return p.preferred; }) || a[0] || null; }
+  function typedBox(text) { return String(text == null ? "" : text).trim() !== ""; }
+  function filled(b) { return typedBox(b.base) || Object.keys(b.packs).some(function (k) { return typedBox(b.packs[k]); }); }
+  // What is on the sheet: every item in use, plus every item with a line in this count or something typed on this phone.
+  function sheetItems(sheet, all) {
+    return all.filter(function (i) { var b = sheet.boxes[i.item_id]; return i.active !== false || sheet.lines[i.item_id] || b && filled(b); });
+  }
+  // The pack boxes of an item: every pack in use that is not simply one Kg, L or piece (the base box is that box), plus every pack with something typed.
+  function sheetPacks(item, box) { return item.packs.filter(function (p) { return box && typedBox(box.packs[p.pack_id]) || p.active !== false && p.base_qty !== unitSize(item.base_unit); }); }
+
+  // The sheet: every box as typed, and which items the server does not have yet.
+  function newSheet(countId) { return { count_id: countId, boxes: {}, unsent: {}, seq: 0, touched: {}, lines: {}, passed: false, confirms: {}, uncounted: null, mine: {}, replaced: {}, swap: {}, swaps: 0, stored: {}, submitted: false }; }
+  function openSheet(text, countId) { var s = null; try { s = JSON.parse(text); } catch (e) {} return s && s.count_id === countId && s.boxes && s.unsent ? Object.assign(newSheet(countId), s) : newSheet(countId); }
+  // What was ticked for the replaced number of an item, or for one that was emptied, goes when the item is typed again.
+  // One tick can stand for several items: for the others in it the tick stays an act of this person (mine: 2), although the question is asked again.
+  function dropTick(sheet, itemId) {
+    ticksFor(sheet, itemId + "#\\d+").forEach(function (k) { delete sheet.confirms[k];
+      (k.match(/\d+#\d+/g) || []).forEach(function (x) { var other = x.split("#"); if (sheet.swap[other[0]] === +other[1]) sheet.mine[other[0]] = 2; }); });
+  }
+  // The questions about replaced numbers that carry a tick and name this item, mark: "<item>#<running number of the replacement>".
+  function ticksFor(sheet, mark) { var name = new RegExp("[:,]" + mark); return Object.keys(sheet.confirms).filter(function (k) { return sheet.confirms[k] && /^(replaced|emptied):/.test(k) && name.test(k); }); }
+  // The one place that says whether the record of a replaced number counts: while the item shows the stored number of it, however that came about. An item this phone cannot look up: it counts.
+  function replacedNow(sheet, itemId, item) { var r = sheet.replaced[itemId]; return r && item && words(itemSum(item, sheet.boxes[itemId]).qty, item.base_unit) !== r.stored ? undefined : r; }
+  // Every number the person may stand for, newest first, in words. shown: what the item shows now. The record of a replacement keeps them: here, and also the others.
+  // A tick stands for the number shown and nothing else. Typing that ends at the stored number of the record may be a stray key, so the numbers from before stay.
+  function ownNumbers(sheet, id, item, shown) {
+    var r = sheet.replaced[id], old = r ? [r.here].concat(r.also || []) : [];
+    if (sheet.mine[id] === 2 || r && ticksFor(sheet, id + "#" + sheet.swap[id]).length) return [shown];
+    if (!sheet.mine[id]) return old;
+    return replacedNow(sheet, id, item) ? [shown].concat(old) : [shown];
+  }
+  // mine: since the last replacement this person acted on the item. 1: a number typed, or the boxes emptied; or the person's own number came back. 2: a tick that the page took away (dropTick).
+  // Typing that leaves every box of the item empty, as it was (also a box with only spaces), is no act: nothing at all changes. Gives back whether it was one.
+  function setBox(sheet, itemId, key, text) {          // key: "base" or a pack number
+    var b = sheet.boxes[itemId] || { base: "", packs: {} }; if (!filled(b) && !typedBox(text)) return false;
+    sheet.boxes[itemId] = b; if (key === "base") b.base = text; else b.packs[key] = text;
+    sheet.unsent[itemId] = sheet.touched[itemId] = ++sheet.seq; sheet.passed = false; dropTick(sheet, itemId); sheet.mine[itemId] = 1; sheet.uncounted = null;          // the list of items not counted may have changed, so that choice is asked again
+    return true;
+  }
+  // One item in base units. A red box anywhere means there is no number for the item at all, never a part of it.
+  function itemSum(item, box) {
+    var out = { qty: null, counted: false, bad: 0, errors: {}, values: {}, usedPack: false }, total = 0, any = false; box = box || { base: "", packs: {} };
+    function one(key, text, kind, size) {
+      var r = key === "base" && box.kept && box.kept.text === text ? { value: box.kept.qty / size } : readBox(text, kind);       // a sum read back from the server may have more decimals than a person may type
+      if (r.empty) return; out.values[key] = r.value;
+      if (r.error) { out.errors[key] = r.error; out.bad++; return; }
+      any = true; total = round4(total + r.value * size); if (kind === "pack") out.usedPack = true;
+      if (total > MAX_BASE) { out.errors[key] = "This number is too big."; out.bad++; }
+    }
+    one("base", box.base, item.base_unit, unitSize(item.base_unit));
+    item.packs.forEach(function (p) { one(p.pack_id, box.packs[p.pack_id], "pack", p.base_qty); });
+    if (any && !out.bad) { out.counted = true; out.qty = total; }
+    return out;
+  }
+  function unsentIds(sheet) { return Object.keys(sheet.unsent); }
+  function redItems(sheet, all) { return all.filter(function (i) { return itemSum(i, sheet.boxes[i.item_id]).bad; }); }
+  // Items with a red box for which the last read found a number on the server: a discard loses that number too.
+  function redStored(sheet, all) { return redItems(sheet, all).filter(function (i) { return sheet.stored[i.item_id]; }).length; }
+  function sendable(sheet, all) { var red = {}; redItems(sheet, all).forEach(function (i) { red[i.item_id] = 1; }); return unsentIds(sheet).filter(function (id) { return !red[id]; }).length; }
+  function countStatus(sheet, sending, all) { var n = unsentIds(sheet).length; return sending ? "Saving" : !n ? "All saved" : all && !sendable(sheet, all) ? n + (n === 1 ? " item has" : " items have") + " a red box" : "Not saved yet: " + nItems(n); }
+  function closedText(n) { return "This count is closed." + (n ? " " + n + (n === 1 ? " number typed on this phone is" : " numbers typed on this phone are") + " not in it. Tell the owner." : ""); }
+  function closedError(sheet, status) { var e = new Error(closedText(unsentIds(sheet).length)); e.closed = status; return e; }
+  // Asked before every write. The owner may change a closed count in the database, but this page never does.
+  async function needDraft(back, branch, sheet) { var c = await back.getCount(branch, sheet.count_id); if (c.status !== "draft") throw closedError(sheet, c.status); }
+  // The phone could not keep what was typed, so leaving loses it. leave: "Sign out?" or "Change the branch?"
+  function lostText(n, leave) { return n + (n === 1 ? " number is not saved and this phone cannot keep it. It" : " numbers are not saved and this phone cannot keep them. They") + " will be LOST. " + leave; }
+  function lostWasteText(leave) { return "The waste form is not saved and this phone cannot keep it. It will be LOST. " + leave; }
+  function unsavedText(n) { return n ? n + (n === 1 ? " number is not saved yet. It stays on this phone." : " numbers are not saved yet. They stay on this phone.") + " Sign out?" : ""; }
+  // Sends what the server does not have. An item typed again while this runs stays unsent.
+  async function sendCount(back, branch, sheet, items) {
+    var marks = {}, rows = []; if (sheet.submitted) throw closedError(sheet, "submitted");
+    items.forEach(function (i) { var id = i.item_id; if (!sheet.unsent[id]) return; var s = itemSum(i, sheet.boxes[id]); if (s.bad) return; marks[id] = sheet.unsent[id]; rows.push({ item_id: id, base_qty: s.qty }); });
+    if (rows.length) { await needDraft(back, branch, sheet); await back.saveCountLines(branch, sheet.count_id, rows); rows.forEach(function (r) { sheet.touched[r.item_id] = ++sheet.seq; sheet.lines[r.item_id] = 1; if (sheet.unsent[r.item_id] === marks[r.item_id]) delete sheet.unsent[r.item_id]; }); }
+    return unsentIds(sheet).length;
+  }
+  function words(q, unit) { return q == null ? "not counted" : amountText(q, unit); }
+  // The server's value for every item this phone has nothing unsent for. A number typed here that the server has no line for was lost on the way: it is sent again.
+  // since: the sheet's own counter when the read began. An item typed or sent after that is left alone, because the read may be older.
+  function mergeCount(sheet, items, lines, since) {
+    var by = {}, changed = []; lines.forEach(function (l) { by[l.item_id] = l; sheet.lines[l.item_id] = 1; sheet.stored[l.item_id] = l.base_qty != null; });
+    items.forEach(function (i) {
+      var id = i.item_id, s = itemSum(i, sheet.boxes[id]), l = by[id]; if (sheet.unsent[id] || since != null && sheet.touched[id] > since) return;
+      if (!l) { if (s.counted) sheet.unsent[id] = ++sheet.seq; return; }
+      if (same(l.base_qty, s.qty)) { if (sheet.replaced[id] && sheet.replaced[id].here === words(l.base_qty, i.base_unit)) delete sheet.replaced[id]; return; }      // this phone's own number is stored again
+      var text = l.base_qty == null ? "" : amountText(l.base_qty, i.base_unit).split(" ")[0];
+      // A number this person may stand for that gives way to another one is remembered. here: the newest of the person's numbers that is not the stored one; when the stored one is the only number of the person, it is back and nothing is asked.
+      var now = words(l.base_qty, i.base_unit), may = ownNumbers(sheet, id, i, words(s.qty, i.base_unit)), here = may.find(function (x) { return x !== now; }); delete sheet.replaced[id]; delete sheet.mine[id];
+      if (here !== undefined) { sheet.replaced[id] = { here: here, stored: now }; if (may.length > 1) sheet.replaced[id].also = may.filter(function (x) { return x !== here; }); sheet.swap[id] = ++sheet.swaps; }      // the running number: a later replacement by the same amount is a new question
+      else if (may.length) sheet.mine[id] = 1;
+      sheet.boxes[id] = { base: text, packs: {}, kept: { text: text, qty: l.base_qty } }; if (l.base_qty == null) delete sheet.boxes[id].kept;
+      changed.push(id);
+    });
+    if (changed.length) { sheet.uncounted = null; sheet.passed = false; }
+    return changed;
+  }
+  // The item list, and every item that has a line but is not in the list.
+  function withStrange(items, lines) {
+    var add = lines.filter(function (l) { return !items.some(function (i) { return i.item_id === l.item_id; }); });
+    return add.length ? items.concat(add.map(function (l) { return { item_id: l.item_id, name: l.name, category: l.category || NO_CATEGORY, base_unit: l.base_unit, active: false, packs: [] }; })) : items;
+  }
+  // Reads the lines and lays them on the sheet. A line for an item this phone does not know: the item list is read again first. Returns the item list to go on with.
+  async function readCount(back, branch, sheet, items) {
+    var since = sheet.seq, lines = await back.countLines(branch, sheet.count_id);
+    if (withStrange(items, lines) !== items) items = withStrange(await back.countItems(), lines);
+    mergeCount(sheet, items, lines, since); return items;
+  }
+  /* What stands between the sheet and Submit. ctx: { orders: waiting orders or null while asking, drafts: how many counts are open, goodsDraft: key of a delivery typed here but not saved, or "", day: the day of the count } */
+  function checkCount(sheet, all, ctx) {
+    var items = sheetItems(sheet, all);
+    var stops = [], asks = [], counted = 0, zero = 0, open = [], red = [];
+    function ask(id, text, tick) { asks.push({ id: id, text: text, tick: tick, done: !!sheet.confirms[id] }); }
+    items.forEach(function (i) {
+      var s = itemSum(i, sheet.boxes[i.item_id]), v = s.values, u = unitName(i.base_unit);
+      if (s.bad) { red.push(i.name); return; }
+      if (!s.counted) { open.push(i); return; }
+      counted++; if (s.qty === 0) zero++;
+      if (v.base > 0 && i.packs.some(function (p) { return v[p.pack_id] === v.base; })) ask("same:" + i.item_id + ":" + v.base, i.name + ": the same number is in two boxes. Is this stock counted twice?", "I checked: it is not counted twice");
+      if (v.base > BIG[i.base_unit]) ask("big:" + i.item_id + ":" + v.base, i.name + ": " + qtyText(v.base) + " " + u + ". Is that right?", "Yes, that is right");
+      i.packs.forEach(function (p) { if (v[p.pack_id] > BIG.pack) ask("big:" + i.item_id + ":" + p.pack_id + ":" + v[p.pack_id], i.name + ": " + qtyText(v[p.pack_id]) + " x " + p.pack_name + ". Is that right?", "Yes, that is right"); });
+    });
+    if (ctx.day && ctx.day !== dubaiToday()) asks.unshift(dayAsk("This count is dated " + dateText(ctx.day) + ", not today. Is that right?", ctx.day, sheet.confirms));
+    function itemOf(id) { return all.find(function (x) { return x.item_id === +id; }); }
+    function nameOf(id) { var i = itemOf(id); return i ? i.name : "Item " + id; }
+    function wasEmptied(id) { return sheet.replaced[id].here === words(null); }
+    var swapped = Object.keys(sheet.replaced).filter(function (id) { return replacedNow(sheet, id, itemOf(id)); }).sort(), gone = swapped.filter(function (id) { return !wasEmptied(id); }), many = gone.length > 1;
+    if (gone.length) ask("replaced:" + gone.map(function (id) { return id + "#" + sheet.swap[id] + "=" + sheet.replaced[id].stored; }).join(), (many ? gone.length + " numbers on this phone were replaced by the stored ones" : "1 number on this phone was replaced by the stored one") + " (another phone, or a slow connection): "
+      + gone.map(function (id) { var r = sheet.replaced[id]; return nameOf(id) + ": here " + r.here + ", stored " + r.stored; }).join("; ") + (many ? ". Are the stored numbers right?" : ". Is the stored number right?"), many ? "Yes, the stored numbers are right" : "Yes, the stored number is right");
+    swapped.filter(wasEmptied).forEach(function (id) { var n = nameOf(id), r = sheet.replaced[id];      // each with a tick of its own
+      ask("emptied:" + id + "#" + sheet.swap[id], "You emptied " + n + " on this phone, and a number is stored for it (another phone, or a slow connection). " + n + " (here: " + r.here + ", stored: " + r.stored + "). Is the stored number right?", "Yes, the stored number is right"); });
+    if (ctx.goodsDraft) ask("delivery:" + ctx.goodsDraft, "A delivery typed on this phone is not saved yet. Goods that arrived must be saved before the count.", "I checked: these goods are not in the count");
+    if (ctx.drafts > 1) stops.push(TWO_OPEN);
+    if (!ctx.orders) stops.push("Still checking the open orders. Wait a moment.");
+    else if (ctx.orders.length) { var names = Array.from(new Set(ctx.orders.map(function (o) { return o.supplier_name; })));
+      ask("orders:" + ctx.orders.map(function (o) { return o.order_id; }).sort().join(), (ctx.orders.length === 1 ? "1 order is" : ctx.orders.length + " orders are") + " still waiting for goods: " + names.join(", ") + ". Goods that arrived must be saved before the count.", "I checked: these goods have not arrived"); }
+    var redText = red.length ? "Correct the red boxes first: " + red.join(", ") + "." : ""; if (redText) stops.push(redText);
+    var unsent = unsentIds(sheet).length; if (unsent) stops.push(countStatus(sheet, false, all) + ". Nothing can be submitted before all is saved.");
+    if (!counted) stops.push("Nothing is counted yet.");
+    if (open.length && sheet.uncounted !== "open" && sheet.uncounted !== "zero") stops.push("Choose what the items you did not count mean.");
+    if (asks.some(function (a) { return !a.done; })) stops.push("Tick every question.");
+    return { total: items.length, redText: redText, counted: counted, zero: zero, notCounted: open.length, open: groupItems(open), asks: asks, stops: stops, canSubmit: !stops.length, uncounted_is_zero: open.length > 0 && sheet.uncounted === "zero" };
+  }
+  function startCount(back, branch, day, key, sure, second) {      // sure: the person ticked a day that is not today; second: ticked a second count for that day
+    return (async function () {
+    var bad = checkDay(day, dubaiToday()); if (bad) throw new Error(bad);
+    if (day !== dubaiToday() && !sure) throw new Error("Tick every question.");
+    var recent = await back.recentCounts(branch);          // no answer: nothing is started
+    if (againAsk(day, dubaiToday(), recent) && !second) { var twice = new Error("Tick every question."); twice.recent = recent; throw twice; }
+    var r, d; try { r = await back.startCount(branch, { client_key: key, count_date: day }); }
+    catch (e) { if (e.code !== "23505") throw e; d = await back.openCount(branch); if (!d) throw e; r = { count: d, already: true }; }      // the database allows one draft per branch and there is one: go on with it
+    if (r.count.status !== "draft") { var shut = new Error("This count is already closed. Start again."); shut.newKey = true; throw shut; }
+    return r; })(); }
+  // Numbers of this screen that are not what is stored: [{ name, here, stored }] in words.
+  function changedLines(lines, sheet, all) {
+    var by = {}, out = []; lines.forEach(function (l) { by[l.item_id] = l; });
+    all.forEach(function (i) { var here = itemSum(i, sheet.boxes[i.item_id]).qty, l = by[i.item_id], q = l ? l.base_qty : null; delete by[i.item_id]; if (!same(here, q)) out.push({ name: i.name, here: words(here, i.base_unit), stored: words(q, i.base_unit) }); });
+    Object.keys(by).forEach(function (k) { var l = by[k]; if (l.base_qty != null) out.push({ name: l.name, here: words(null), stored: words(l.base_qty, l.base_unit) }); });
+    return out;
+  }
+  function unknownSubmit() { var e = new Error(SUBMIT_UNKNOWN); e.unknown = true; return e; }
+  function noSummary() { var e = new Error(NO_SUMMARY); e.submitted = true; return e; }
+  async function lastRead(back, branch, id) { try { return await back.countLines(branch, id); } catch (e) { throw noSummary(); } }
+  // Submit in the fixed order; any failure before the count is closed leaves it a draft. Before every write the count must still be a draft.
+  async function submitCount(back, branch, sheet, all, ctx) {
+    var id = sheet.count_id, now = await back.getCount(branch, id), lines;
+    if (now.status === "submitted") {                    // an earlier press worked and its answer was lost, or another phone was faster
+      if (unsentIds(sheet).length) throw closedError(sheet, now.status);
+      lines = await lastRead(back, branch, id); return { count: now, lines: lines, already: true, changed: sheet.passed ? changedLines(lines, sheet, all) : [] };
+    }
+    if (now.status !== "draft") throw closedError(sheet, now.status);
+    if (now.count_date !== dubaiToday() && !sheet.confirms["day:" + now.count_date]) throw new Error("Tick every question.");      // the day of the stored count, not of the screen
+    if ((await back.openDrafts(branch)).length > 1) throw new Error(TWO_OPEN + " Nothing was submitted.");
+    await sendCount(back, branch, sheet, all);                                                                                     // 1
+    var r = checkCount(sheet, all, ctx); if (!r.canSubmit) throw new Error(r.stops[0]);
+    var items = sheetItems(sheet, all), sums = {}, have = {}; items.forEach(function (i) { sums[i.item_id] = itemSum(i, sheet.boxes[i.item_id]); });
+    function names(list) { return " Look at: " + list.slice(0, 5).map(function (i) { return i.name; }).join(", ") + (list.length > 5 ? " and " + (list.length - 5) + " more." : "."); }
+    (await back.countLines(branch, id)).forEach(function (l) { have[l.item_id] = 1; });                                            // 2
+    var missing = items.filter(function (i) { return !have[i.item_id]; }), lost = missing.filter(function (i) { return sums[i.item_id].counted; });
+    if (lost.length) { lost.forEach(function (i) { sheet.unsent[i.item_id] = ++sheet.seq; }); throw new Error(DIFFERS + names(lost)); }        // never write "not counted" over a number that is on this screen
+    if (missing.length) { await needDraft(back, branch, sheet); await back.fillCountLines(branch, id, missing.map(function (i) { return i.item_id; })); }
+    var packIds = items.filter(function (i) { return sums[i.item_id].counted; }).map(pricePack).filter(Boolean).map(function (p) { return p.pack_id; });
+    var prices = await back.usualCosts(branch, packIds);                                                                           // 3: every line gets its cost, or an empty one
+    await needDraft(back, branch, sheet);
+    await back.saveCountCosts(branch, id, items.map(function (i) { var p = pricePack(i); return { item_id: i.item_id, unit_cost: sums[i.item_id].counted && p && prices[p.pack_id] > 0 ? prices[p.pack_id] : null }; }));
+    lines = await back.countLines(branch, id); var by = {}; lines.forEach(function (l) { by[l.item_id] = l; });                    // 4
+    var off = items.filter(function (i) { return !by[i.item_id] || !same(by[i.item_id].base_qty, sums[i.item_id].qty); });
+    items.forEach(function (i) { delete by[i.item_id]; });
+    off = off.concat(Object.keys(by).map(function (k) { return by[k]; }));                                                         // lines this screen does not have
+    if (off.length) throw new Error(DIFFERS + names(off));
+    sheet.passed = true; var silent = false;                                                                                       // 5
+    try { await back.submitCount(branch, id, r.uncounted_is_zero); } catch (e) { if (!noAnswer(e)) throw e; silent = true; }
+    try { now = await back.getCount(branch, id); } catch (e) { throw silent ? unknownSubmit() : noSummary(); }           // 6: also after no answer, before anything else is sent
+    if (now.status !== "submitted") throw silent ? unknownSubmit() : new Error("The count is not marked as submitted.");
+    lines = await lastRead(back, branch, id); return { count: now, lines: lines, already: false, changed: changedLines(lines, sheet, all) };      // 7: what is stored, not what was on this screen
+  }
+  // lines carry name, category and unit, so items switched off later still show
+  function countSummary(lines) {
+    var out = { counted: 0, zero: 0, notCounted: 0, total: 0, noPrice: [], categories: [] }, by = {}, all = 0;
+    lines.forEach(function (l) {
+      if (l.base_qty == null) { out.notCounted++; return; }
+      out.counted++; if (l.base_qty === 0) out.zero++;
+      if (l.unit_cost == null) { out.noPrice.push({ name: l.name, text: amountText(l.base_qty, l.base_unit) }); return; }
+      var c = Math.round(+(l.base_qty * l.unit_cost * 100).toFixed(6)), k = l.category || NO_CATEGORY; by[k] = (by[k] || 0) + c; all += c;
+    });
+    out.total = all / 100; out.noPrice.sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+    out.categories = Object.keys(by).map(function (k) { return { name: k, value: by[k] / 100 }; }).sort(function (a, b) { return b.value - a.value || a.name.localeCompare(b.name); });
+    return out;
+  }
+
+  // ---- waste. A line: { client_key, name, item_id or null, unit, qty as typed }
+  function newWaste() { return { entry_ref: uuid(), waste_date: dubaiToday(), waste_type: "", remarks: "", lines: [], date_chosen: false, confirms: {}, unknown: false }; }
+  function wasteLine(what) { return { client_key: uuid(), name: what.name, item_id: what.item_id || null, unit: what.unit, qty: "" }; }
+  function tidyName(s) { return String(s || "").trim().replace(/\s+/g, " "); }
+  // What can be picked: cooked food first, then bought items. isNew: the name is in neither list, so it may be added.
+  function wasteChoices(text, items) {
+    var q = tidyName(text).toLowerCase();
+    var all = COOKED.map(function (c) { return { name: c[0], kind: c[1], unit: c[2], item_id: null }; }).concat(items.filter(function (i) { return i.active !== false; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (i) { return { name: i.name, kind: "bought", unit: i.base_unit, item_id: i.item_id }; }));
+    return { found: all.filter(function (c) { return c.name.toLowerCase().includes(q); }).map(function (c) { c.label = c.name + " \u00B7 " + unitName(c.unit); return c; }), isNew: !!q && !all.some(function (c) { return c.name.toLowerCase() === q; }) };
+  }
+  function checkWaste(w, today) {
+    var stops = [], asks = [], lineMsgs = [], rows = [], bad = checkDay(w.waste_date, today); if (bad) stops.push(bad);
+    else if (w.waste_date !== today) asks.push(dayAsk("The date is " + dateText(w.waste_date) + ", not today. Is that right?", w.waste_date, w.confirms));
+    if (WASTE_TYPES.indexOf(w.waste_type) < 0) stops.push("Choose the type.");
+    var remarks = String(w.remarks || "").trim(); if (remarks.length > REMARKS_LENGTH) stops.push("The remarks are too long (up to " + REMARKS_LENGTH + " letters).");
+    if (!w.lines.length) stops.push("Add at least one line.");
+    if (w.lines.length > WASTE_LINES) stops.push("One entry holds up to " + WASTE_LINES + " lines. Save the rest as a second entry.");
+    w.lines.forEach(function (l) {
+      var r = readBox(l.qty, l.unit), t = r.empty ? "Type how much." : r.error || (r.value === 0 ? "The quantity must be above 0." : ""), q = r.value && round4(r.value * unitSize(l.unit));
+      if (!t && q > MAX_BASE) t = "This number is too big.";
+      if (!tidyName(l.name)) t = "The name is missing.";
+      if (t) stops.push(l.name + ": " + t); lineMsgs.push(t);
+      if (!t && r.value > WASTE_BIG[l.unit]) { var id = "big:" + l.client_key + ":" + r.value; asks.push({ id: id, text: l.name + ": " + qtyText(r.value) + " " + unitName(l.unit) + ". Is that right?", tick: "Yes, that is right", done: !!(w.confirms || {})[id] }); }
+      rows.push({ client_key: l.client_key, entry_ref: w.entry_ref, waste_date: w.waste_date, waste_type: w.waste_type, remarks: remarks || null, item_id: l.item_id || null, recipe_name: l.item_id ? null : tidyName(l.name), base_qty: q, base_unit: l.unit, unit_cost: null });
+    });
+    if (asks.some(function (a) { return !a.done; })) stops.push("Tick every question.");
+    return { stops: stops, asks: asks, lineMsgs: lineMsgs, canSave: !stops.length, rows: rows };
+  }
+  /* One request for all lines, then read back. Returns the number of lines, or throws and the form stays as it is.
+     w.unknown is set (and kept on the phone) before the request leaves and is cleared only by an answer; while it is set the form is locked. */
+  async function saveWaste(back, branch, w, items, keep) {
+    var again = !!w.unknown, r, prices, got, refused = null, packOf = {}; keep = keep || function () {};
+    function lost(e) { e.unknown = true; return e; }
+    if (!again) w.sent_on = dubaiToday();
+    r = checkWaste(w, w.sent_on || dubaiToday()); if (!r.canSave) throw new Error(r.stops[0]);      // a repeat is judged by the day of the first press
+    r.rows.forEach(function (x) { var i = x.item_id && items.find(function (y) { return y.item_id === x.item_id; }), p = i && pricePack(i); if (p) packOf[x.item_id] = p.pack_id; });
+    var ids = Object.values(packOf);
+    try { prices = ids.length ? await back.usualCosts(branch, ids) : {}; } catch (e) { throw again ? lost(e) : e; }      // nothing of this press has been sent yet
+    r.rows.forEach(function (x) { if (x.item_id && prices[packOf[x.item_id]] > 0) x.unit_cost = prices[packOf[x.item_id]]; });
+    w.unknown = true; keep();
+    try { await back.saveWaste(branch, r.rows); }
+    catch (e) { if (noAnswer(e)) throw lost(e); if (!again) { w.unknown = false; keep(); throw e; } refused = e; }      // a refusal of a repeat says nothing about the first press: look
+    try { got = await back.wasteEntry(branch, w.entry_ref); } catch (e) { throw lost(e); }
+    w.unknown = false; keep();
+    if (!got.length) throw refused || new Error("Nothing was stored.");
+    var by = {}, off = []; got.forEach(function (g) { by[g.client_key] = g; });
+    r.rows.forEach(function (x, i) { var g = by[x.client_key], name = w.lines[i].name; delete by[x.client_key]; if (!g) { off.push(name + " (missing)"); return; }
+      var d = []; if (!same(g.base_qty, x.base_qty)) d.push("quantity"); if (g.base_unit !== x.base_unit) d.push("unit"); if (g.item_id !== x.item_id || g.recipe_name !== x.recipe_name) d.push("name"); if (g.waste_type !== x.waste_type) d.push("type"); if (g.waste_date !== x.waste_date) d.push("date"); if ((g.remarks || null) !== x.remarks) d.push("remarks");
+      if (d.length) off.push(name + " (" + d.join(", ") + ")"); });
+    Object.keys(by).forEach(function (k) { off.push((by[k].recipe_name || "a bought item") + " (not on this form)"); });
+    if (off.length) throw new Error("This entry has " + r.rows.length + (r.rows.length === 1 ? " line" : " lines") + ", but what is stored is different (" + got.length + " stored). Different: " + off.join(", ") + ". Press Save once more. If this comes back, tell the owner.");
+    return got.length;
+  }
+  function wasteProblem(e) { return e.unknown ? /^Please sign in/.test(e.message) ? SIGN_IN_AGAIN : NOT_KNOWN : "NOT SAVED. " + e.message + " What you typed is still here."; }
+  function groupWaste(rows) {
+    var by = {}, out = []; rows.forEach(function (r) { var k = r.entry_ref || "line " + r.wastage_id; if (!by[k]) out.push(by[k] = { waste_date: r.waste_date, waste_type: r.waste_type, remarks: r.remarks, lines: [] }); by[k].lines.push((r.item_id ? r.item_name || "Item " + r.item_id : r.recipe_name) + ": " + (r.base_unit ? amountText(r.base_qty, r.base_unit) : qtyText(r.base_qty))); });
+    return out;
+  }
+
   /* Practice back end: sample data in memory. It refuses what the database would refuse, on its own,
      without trusting the page's checks. Same functions as the live back end. */
   function createMock(raw) {
@@ -406,7 +774,7 @@ var Core = (function () {
     Object.keys(raw).forEach(function (t) {
       db[t] = raw[t].rows.map(function (r) { var o = {}; raw[t].cols.forEach(function (c, i) { o[c] = r[i]; }); return o; });
     });
-    db.price_change = []; db.photo = {};
+    db.price_change = []; db.photo = {}; ["stock_count", "count_line", "wastage"].forEach(function (t) { db[t] = db[t] || []; });
     var linesOf = {}, byPack = {}, delivery = {}, nextId = 1e6;
     function index(l) { (linesOf[l.delivery_id] = linesOf[l.delivery_id] || []).push(l); (byPack[l.pack_id] = byPack[l.pack_id] || []).push(l); }
     db.delivery.forEach(function (d) { delivery[d.delivery_id] = d; });
@@ -446,6 +814,18 @@ var Core = (function () {
     function orderView(o) { var v = copy(o); v.supplier_name = suppliers[o.supplier_id].display_name; v.lines = copy(db.order_line.filter(function (l) { return l.order_id === o.order_id; })); return v; }
     function ownOrder(id) { var o = openOrder(id); if (!o || o.supy_id) throw new Error("This order was not found."); needBranch(o.location_id); return o; }
     function byNewest(a, b) { return Date.parse(b.created_at) - Date.parse(a.created_at) || b.order_id - a.order_id; }
+    // ---- count: whose it is, and whether it may still be changed
+    function ownCount(branch, id) { needBranch(branch); var c = db.stock_count.find(function (x) { return x.count_id === id; }); if (!c) throw new Error("This count was not found."); needBranch(c.location_id); if (c.location_id !== branch) throw new Error("This count was not found."); return c; }
+    function draftCount(branch, id) { var c = ownCount(branch, id); if (c.status !== "draft" && session.role !== "owner") throw new Error("This count is " + c.status + ". It cannot be changed."); return c; }
+    function closeCount(branch, id, to) { var c = ownCount(branch, id); if (c.status !== "draft") throw new Error("This count is " + c.status + ". It cannot be changed."); Object.assign(c, to); }
+    // not_counted is worked out by the table itself from the empty quantity, and the table refuses to be told
+    function putLines(c, rows, fields, over) {
+      rows.forEach(function (r) { if (!items[r.item_id]) throw new Error("This item does not exist."); if ("not_counted" in r) throw new Error("\"Not counted\" is worked out by the table and cannot be sent.");
+        if (r.base_qty != null && !(Math.abs(r.base_qty) < 1e10)) throw new Error("This number is too big."); });
+      rows.forEach(function (r) { var l = db.count_line.find(function (x) { return x.count_id === c.count_id && x.item_id === r.item_id; });
+        if (l && !over) return; if (!l) db.count_line.push(l = { count_id: c.count_id, item_id: r.item_id, base_qty: null, unit_cost: null });
+        fields.forEach(function (f) { l[f] = r[f] == null ? null : r[f]; }); l.not_counted = l.base_qty === null; });
+    }
     var api = {
       kind: "mock", db: db,
       practiceUsers: [{ id: "khd", label: "KHD manager" }, { id: "mbz", label: "MBZ manager" }, { id: "owner", label: "Owner" }],
@@ -578,14 +958,67 @@ var Core = (function () {
         if (!reason) throw new Error("Type the reason.");
         if (o.status === "cancelled") return orderView(o);
         if (["submitted", "confirmed"].indexOf(o.status) < 0 || db.order_line.some(function (l) { return l.order_id === id && l.received_qty > 0; })) throw new Error("Goods have arrived for this order, so it cannot be cancelled.");
-        o.status = "cancelled"; o.cancel_reason = reason; return orderView(o); }
+        o.status = "cancelled"; o.cancel_reason = reason; return orderView(o); },
+
+      // ---- count and waste. The same refusals as the tables and row rules give; there is nothing to delete with.
+      countItems: async function () { if (!session) throw new Error("Please sign in.");
+        return tidyItems(db.item.map(function (i) { return { item_id: i.item_id, name: i.name, base_unit: i.base_unit, category: i.category, active: !!i.active,
+          packs: db.item_pack.filter(function (p) { return p.item_id === i.item_id; }).map(function (p) { return { pack_id: p.pack_id, pack_name: p.pack_name, base_qty: p.base_qty, preferred: !!p.preferred, active: !!p.active }; }) }; })); },
+      openCount: async function (branch) { needBranch(branch); return copy(db.stock_count.find(function (c) { return c.location_id === branch && c.status === "draft"; }) || null); },
+      openDrafts: async function (branch) { needBranch(branch); return db.stock_count.filter(function (c) { return c.location_id === branch && c.status === "draft"; }).map(function (c) { var v = copy(c); v.counted = db.count_line.filter(function (l) { return l.count_id === c.count_id && l.base_qty !== null; }).length; return v; }); },
+      getCount: async function (branch, id) { return copy(ownCount(branch, id)); },
+      startCount: async function (branch, p) { needBranch(branch); if (!p.client_key) throw new Error("The form has no key."); if (!p.count_date) throw new Error("The date is needed.");
+        var c = db.stock_count.find(function (x) { return x.client_key === p.client_key; }) || db.stock_count.find(function (x) { return x.location_id === branch && x.status === "draft"; });
+        if (c) { needBranch(c.location_id); return { count: copy(c), already: true }; }
+        c = { count_id: nextId++, location_id: branch, count_date: p.count_date, status: "draft", created_by: session.email, submitted_at: null, name: null, uncounted_is_zero: false, client_key: p.client_key };
+        db.stock_count.push(c); return { count: copy(c), already: false }; },
+      countLines: async function (branch, id) { ownCount(branch, id);
+        return db.count_line.filter(function (l) { return l.count_id === id; }).map(function (l) { var i = items[l.item_id], v = copy(l); v.name = i.name.trim(); v.category = i.category || null; v.base_unit = i.base_unit; return v; }); },
+      saveCountLines: async function (branch, id, rows) { putLines(draftCount(branch, id), rows, ["base_qty"], true); },
+      fillCountLines: async function (branch, id, itemIds) { putLines(draftCount(branch, id), itemIds.map(function (x) { return { item_id: x, base_qty: null }; }), ["base_qty"], false); },
+      saveCountCosts: async function (branch, id, rows) { putLines(draftCount(branch, id), rows, ["unit_cost"], true); },
+      usualCosts: async function (branch, packIds) { needBranch(branch); var out = {}; packIds.forEach(function (id) { var u = packs[id] && usual(id, null, branch); if (u) out[id] = +u.base_price.toFixed(6); }); return out; },
+      submitCount: async function (branch, id, zero) { closeCount(branch, id, { status: "submitted", submitted_at: new Date().toISOString(), uncounted_is_zero: !!zero }); },
+      discardCount: async function (branch, id) { closeCount(branch, id, { status: "discarded" }); },
+      recentCounts: async function (branch) { needBranch(branch);
+        return db.stock_count.filter(function (c) { return c.location_id === branch && c.status === "submitted"; }).sort(function (a, b) { return a.count_date < b.count_date ? 1 : a.count_date > b.count_date ? -1 : b.count_id - a.count_id; }).slice(0, 6)
+          .map(function (c) { var v = copy(c); v.lines = copy(db.count_line.filter(function (l) { return l.count_id === c.count_id; })); return v; }); },
+      saveWaste: async function (branch, rows) { needBranch(branch); var add = [], seen = {};
+        rows.forEach(function (r) {
+          if (!r.client_key) throw new Error("A line has no key.");
+          if (!r.waste_date) throw new Error("The date is needed.");
+          if (!r.waste_type) throw new Error("The type is needed.");
+          if (r.item_id == null && !r.recipe_name) throw new Error("A line has no item and no name.");
+          if (r.item_id != null && !items[r.item_id]) throw new Error("This item does not exist.");
+          if (!(r.base_qty > 0)) throw new Error("The quantity must be above 0.");
+          if (["g", "ml", "pc"].indexOf(r.base_unit) < 0) throw new Error("The unit is not known.");
+          if (seen[r.client_key] || db.wastage.some(function (w) { return w.client_key === r.client_key; })) return;      // already stored: not a second time
+          seen[r.client_key] = 1; add.push(r); });
+        // every line passed: store them all
+        add.forEach(function (r) { db.wastage.push(Object.assign(copy(r), { wastage_id: nextId++, location_id: branch, created_by: session.email, created_at: new Date().toISOString() })); }); },
+      wasteEntry: async function (branch, ref) { needBranch(branch); return copy(db.wastage.filter(function (w) { return w.location_id === branch && w.entry_ref === ref; })); },
+      wasteList: async function (branch, since) { needBranch(branch);
+        return db.wastage.filter(function (w) { return w.location_id === branch && w.waste_date >= since; }).sort(function (a, b) { return a.waste_date < b.waste_date ? 1 : a.waste_date > b.waste_date ? -1 : b.wastage_id - a.wastage_id; })
+          .map(function (w) { var v = copy(w); v.item_name = w.item_id ? items[w.item_id].name.trim() : null; return v; }); },
+      remove: async function () { throw new Error("Nothing can be deleted here. Tell the owner."); }
     };
+    // A cancelled call carries out nothing, however late it gets here; and a call for one person is refused under another person's sign-in.
+    ["countItems", "openCount", "openDrafts", "getCount", "startCount", "countLines", "saveCountLines", "fillCountLines", "saveCountCosts", "usualCosts", "submitCount", "discardCount", "recentCounts", "saveWaste", "wasteEntry", "wasteList", "waitingOrders"].forEach(function (k) {
+      var f = api[k]; api[k] = async function () {
+        var o = arguments[arguments.length - 1], e; if (o && o.signal && o.signal.aborted) { e = new Error("The request was cancelled."); e.noAnswer = true; throw e; }
+        if (o && o.signal && (!o.person || !session || session.email !== o.person)) throw new Error("Please sign in.");
+        return f.apply(api, arguments); }; });
+    var leave = api.signOut; api.signOut = async function () { if (api.signOutFails) throw new Error(SIGN_OUT_FAILED); return leave.call(api); };      // to practise a sign-out that does not work
     return api;
   }
-  return { TOLERANCE_AED: TOLERANCE_AED, REASONS: REASONS, parseNum: parseNum, totals: totals, money: money, qtyText: qtyText, sizeText: sizeText, docKey: docKey,
+  return { TOLERANCE_AED: TOLERANCE_AED, REASONS: REASONS, parseNum: parseNum, parseQty: parseQty, totals: totals, money: money, qtyText: qtyText, sizeText: sizeText, docKey: docKey,
     addDays: addDays, dateText: dateText, dayOf: dayOf, noNumber: noNumber, ageText: ageText, checkPaper: checkPaper, newOrder: newOrder, orderNumber: orderNumber, orderLine: orderLine,
     checkOrder: checkOrder, recipientLine: recipientLine, supplierRule: supplierRule, orderText: orderText, basketText: basketText, repeatLines: repeatLines, shareText: shareText,
-    dubaiToday: dubaiToday, uuid: uuid, newForm: newForm, check: check, makeLine: makeLine, createMock: createMock };
+    dubaiToday: dubaiToday, uuid: uuid, newForm: newForm, check: check, makeLine: makeLine, createMock: createMock,
+    BACK_DAYS: BACK_DAYS, WASTE_TYPES: WASTE_TYPES, WASTE_LINES: WASTE_LINES, REMARKS_LENGTH: REMARKS_LENGTH, COOKED: COOKED, unitName: unitName, amountText: amountText, checkDay: checkDay, readBox: readBox, tidyItems: tidyItems, groupItems: groupItems, pricePack: pricePack,
+    newSheet: newSheet, openSheet: openSheet, setBox: setBox, replacedNow: replacedNow, itemSum: itemSum, countStatus: countStatus, sendCount: sendCount, mergeCount: mergeCount, checkCount: checkCount, startCount: startCount, submitCount: submitCount, countSummary: countSummary,
+    newWaste: newWaste, wasteLine: wasteLine, wasteChoices: wasteChoices, checkWaste: checkWaste, saveWaste: saveWaste, groupWaste: groupWaste,
+    TIME_LIMIT: TIME_LIMIT, WASTE_DAYS: WASTE_DAYS, TWO_OPEN: TWO_OPEN, NOT_KNOWN: NOT_KNOWN, CLEAR_UNKNOWN: CLEAR_UNKNOWN, limited: limited, noAnswer: noAnswer, sheetItems: sheetItems, sheetPacks: sheetPacks, readCount: readCount, closedText: closedText, unsavedText: unsavedText, sendable: sendable, wasteProblem: wasteProblem, startAsk: startAsk, againAsk: againAsk, discardText: discardText, redStored: redStored, SIGN_OUT_FAILED: SIGN_OUT_FAILED, lostText: lostText, lostWasteText: lostWasteText, changedLines: changedLines, withStrange: withStrange, DISCARD_UNKNOWN: DISCARD_UNKNOWN };
 })();
 </script>
 
@@ -617,6 +1050,22 @@ async function createLive(cfg) {
   function orderOut(o) { o.lines = o.order_line; o.supplier_name = o.supplier_location.supplier.display_name.trim(); return o; }
   async function oneOrder(id) { return orderOut((await get(db.from("purchase_order").select(ORDER).eq("order_id", id)))[0]); }
   function lineOut(l) { var c = l.price_change && l.price_change[0]; l.price = c && c.decision === "one_off" ? l.expected_price : l.invoice_price; return l; }
+  // ---- count and waste
+  function num(x) { return x == null ? null : Number(x); }
+  function cancels(q, opt) { return opt && opt.signal ? q.abortSignal(opt.signal) : q; }
+  // Who is signed in now. A call made for one person is refused when somebody else, or nobody, is signed in; so is a call that does not say whose it is.
+  async function who(opt) { var s = (await get(sb.auth.getSession())).session; if (!s || opt && opt.signal && !opt.person || opt && opt.person && s.user.email !== opt.person) throw new Error("Please sign in."); return s.user.email; }
+  // As get(), but the error also carries the database's code, and says whether the server answered at all: an answer of the database always has a code.
+  async function ask(opt, q) {
+    var r, e; await who(opt); if (opt && opt.signal && opt.signal.aborted) { e = new Error("The request was cancelled."); e.noAnswer = true; throw e; }
+    try { r = await cancels(q, opt); } catch (x) { r = { error: { message: x && x.message } }; } if (!r.error) return r.data;
+    e = new Error(/^PGRST30[123]$/.test(r.error.code) ? "Please sign in." : /row-level security/i.test(r.error.message) ? "This cannot be changed: it is closed, or it belongs to the other branch." : plain(r.error.message));
+    e.code = r.error.code || ""; e.noAnswer = !e.code; throw e;
+  }
+  function drafts(opt, branch) { return ask(opt, db.from("stock_count").select("*").eq("location_id", branch).eq("status", "draft").order("count_id")); }
+  async function putLines(opt, rows) { if (!rows.length) return; var r = await ask(opt, db.from("count_line").upsert(rows, { onConflict: "count_id,item_id" }).select("item_id")); if (r.length !== rows.length) throw new Error("Not every item was stored. Try again."); }
+  // Only a draft is closed. A refused change gives no error, only no row, so the row is asked for.
+  async function closeCount(opt, branch, id, to) { var r = await ask(opt, db.from("stock_count").update(to).eq("count_id", id).eq("location_id", branch).eq("status", "draft").select("count_id")); if (r.length !== 1) throw new Error("This count is no longer a draft. It was not changed."); }
   return {
     kind: "supabase",
     // Email and password only. No sign-up here: the owner makes the users.
@@ -629,10 +1078,17 @@ async function createLive(cfg) {
     session: async function () {
       var s = (await get(sb.auth.getSession())).session; if (!s) return null;
       var a = (await get(db.rpc("my_access")))[0];
-      if (!a) { await sb.auth.signOut(); throw new Error("This email is not on the list of allowed people. Ask the owner."); }   // signed out again, so another email can be tried
+      if (!a) { await sb.auth.signOut({ scope: "local" }); throw new Error("This email is not on the list of allowed people. Ask the owner."); }   // signed out again, so another email can be tried
       return { email: s.user.email, role: a.role, branch: a.branch };
     },
-    signOut: async function () { await sb.auth.signOut(); },
+    // This phone only: without a scope the library ends the sign-in on every phone of the branch, because they share one email.
+    // A failed sign-out comes back as an answer and the sign-in then still stands on this phone. So: try once more, and then look.
+    signOut: async function () {
+      var r, s; try { r = await sb.auth.signOut({ scope: "local" }); } catch (e) { r = { error: e }; }
+      if (r && r.error) try { await sb.auth.signOut({ scope: "local" }); } catch (e) {}
+      try { s = await sb.auth.getSession(); } catch (e) { s = { error: e }; }
+      if (s.error || s.data.session) throw new Error(Core.SIGN_OUT_FAILED);
+    },
     suppliers: async function (branch) {
       var rows = await get(db.from("supplier_location").select("supplier_id, credit_days, default_tax_rate, contact_number, contact_numbers, order_emails, send_whatsapp, send_email, minimum_order, delivery_days, supplier!inner(display_name, catch_all, active)").eq("location_id", branch).eq("active", true).eq("supplier.active", true));
       var recent = await get(db.from("delivery").select("supplier_id").eq("location_id", branch).gte("document_date", Core.dubaiToday(-90)).limit(1000)), n = {};
@@ -690,12 +1146,54 @@ async function createLive(cfg) {
     orderHistory: async function (supplierId, branch) {
       return (await get(db.from("purchase_order").select(ORDER).eq("supplier_id", supplierId).eq("location_id", branch).is("supy_id", null).not("status", "in", "(cancelled,draft)").order("created_at", { ascending: false }).limit(50))).map(orderOut);
     },
-    waitingOrders: async function (branch) {
-      return (await get(db.from("purchase_order").select(ORDER).eq("location_id", branch).is("supy_id", null).in("status", OPEN).order("created_at", { ascending: false }))).map(orderOut);
+    waitingOrders: async function (branch, opt) { if (opt) await who(opt);
+      return (await get(cancels(db.from("purchase_order").select(ORDER).eq("location_id", branch).is("supy_id", null).in("status", OPEN).order("created_at", { ascending: false }), opt))).map(orderOut);
     },
     saveOrder: async function (branch, rec) { var r = await get(db.rpc("save_order", { p: Object.assign({}, rec, { location_id: branch }) })); return { order: await oneOrder(r.order_id), already: r.already }; },
     markSent: async function (id, sent) { await get(db.rpc("mark_order_sent", { p_order: id, p_sent: sent })); return oneOrder(id); },
-    cancelOrder: async function (id, reason) { await get(db.rpc("cancel_order", { p_order: id, p_reason: reason })); return oneOrder(id); }
+    cancelOrder: async function (id, reason) { await get(db.rpc("cancel_order", { p_order: id, p_reason: reason })); return oneOrder(id); },
+
+    // ---- count. count_line.not_counted is worked out by the table itself (empty quantity = not counted) and is never sent.
+    countItems: async function (opt) {
+      return Core.tidyItems((await ask(opt, db.from("item").select("item_id, name, base_unit, category, active, item_pack(pack_id, pack_name, base_qty, preferred, active)").order("item_id"))).map(function (i) {
+        return { item_id: i.item_id, name: i.name, base_unit: i.base_unit, category: i.category, active: i.active, packs: i.item_pack.map(function (p) { return { pack_id: p.pack_id, pack_name: p.pack_name, base_qty: Number(p.base_qty), preferred: p.preferred, active: p.active }; }) }; }));
+    },
+    openCount: async function (branch, opt) { return (await drafts(opt, branch))[0] || null; },
+    openDrafts: async function (branch, opt) {
+      return (await ask(opt, db.from("stock_count").select("*, count_line(base_qty)").eq("location_id", branch).eq("status", "draft").order("count_id"))).map(function (c) { c.counted = c.count_line.filter(function (l) { return l.base_qty !== null; }).length; return c; });
+    },
+    getCount: async function (branch, id, opt) { var c = (await ask(opt, db.from("stock_count").select("*").eq("count_id", id).eq("location_id", branch)))[0]; if (!c) throw new Error("This count was not found."); return c; },
+    startCount: async function (branch, p, opt) {
+      var open = (await drafts(opt, branch))[0]; if (open) return { count: open, already: true };
+      await ask(opt, db.from("stock_count").upsert({ location_id: branch, count_date: p.count_date, status: "draft", created_by: await who(opt), client_key: p.client_key }, { onConflict: "client_key", ignoreDuplicates: true }));
+      var mine = (await ask(opt, db.from("stock_count").select("*").eq("client_key", p.client_key)))[0]; if (!mine) throw new Error("The count was not started. Try again.");
+      // two phones starting at the same moment: both go on with the older draft, and the younger, still empty one is closed
+      open = (await drafts(opt, branch))[0]; if (!open || mine.status !== "draft" || open.count_id === mine.count_id) return { count: mine, already: false };
+      await closeCount(opt, branch, mine.count_id, { status: "discarded" }); return { count: open, already: true };
+    },
+    countLines: async function (branch, id, opt) {
+      return (await ask(opt, db.from("count_line").select("item_id, base_qty, not_counted, unit_cost, item(name, category, base_unit), stock_count!inner(location_id)").eq("count_id", id).eq("stock_count.location_id", branch).order("item_id"))).map(function (l) {
+        return { item_id: l.item_id, base_qty: num(l.base_qty), not_counted: l.base_qty === null, unit_cost: num(l.unit_cost), name: l.item.name.trim(), category: l.item.category, base_unit: l.item.base_unit }; });
+    },
+    saveCountLines: async function (branch, id, rows, opt) { await putLines(opt, rows.map(function (r) { return { count_id: id, item_id: r.item_id, base_qty: r.base_qty }; })); },
+    fillCountLines: async function (branch, id, itemIds, opt) { await ask(opt, db.from("count_line").upsert(itemIds.map(function (x) { return { count_id: id, item_id: x, base_qty: null }; }), { onConflict: "count_id,item_id", ignoreDuplicates: true })); },
+    saveCountCosts: async function (branch, id, rows, opt) { await putLines(opt, rows.map(function (r) { return { count_id: id, item_id: r.item_id, unit_cost: r.unit_cost }; })); },      // leaves the quantity alone
+    usualCosts: async function (branch, packIds, opt) { var out = {}; if (packIds.length) (await ask(opt, db.rpc("usual_prices", { p_supplier: null, p_branch: branch, p_packs: packIds }))).forEach(function (u) { out[u.pack_id] = +Number(u.base_price).toFixed(6); }); return out; },
+    submitCount: async function (branch, id, zero, opt) { await closeCount(opt, branch, id, { status: "submitted", submitted_at: new Date().toISOString(), uncounted_is_zero: !!zero }); },
+    discardCount: async function (branch, id, opt) { await closeCount(opt, branch, id, { status: "discarded" }); },
+    recentCounts: async function (branch, opt) {
+      return (await ask(opt, db.from("stock_count").select("*, count_line(base_qty, unit_cost)").eq("location_id", branch).eq("status", "submitted").order("count_date", { ascending: false }).order("count_id", { ascending: false }).limit(6))).map(function (c) {
+        c.lines = c.count_line.map(function (l) { return { base_qty: num(l.base_qty), unit_cost: num(l.unit_cost) }; }); return c; });
+    },
+    // ---- waste: all lines in one request, so all are stored or none; a line whose key is there already is left as it is
+    saveWaste: async function (branch, rows, opt) {
+      var by = await who(opt);
+      await ask(opt, db.from("wastage").upsert(rows.map(function (r) { return { client_key: r.client_key, entry_ref: r.entry_ref, location_id: branch, waste_date: r.waste_date, waste_type: r.waste_type, remarks: r.remarks, item_id: r.item_id, recipe_name: r.recipe_name, base_qty: r.base_qty, base_unit: r.base_unit, unit_cost: r.unit_cost, created_by: by }; }), { onConflict: "client_key", ignoreDuplicates: true }));
+    },
+    wasteEntry: async function (branch, ref, opt) { return (await ask(opt, db.from("wastage").select("*").eq("location_id", branch).eq("entry_ref", ref).order("wastage_id"))).map(function (w) { w.base_qty = num(w.base_qty); return w; }); },
+    wasteList: async function (branch, since, opt) {
+      return (await ask(opt, db.from("wastage").select("*, item(name)").eq("location_id", branch).gte("waste_date", since).order("waste_date", { ascending: false }).order("wastage_id", { ascending: false }))).map(function (w) { w.base_qty = num(w.base_qty); w.item_name = w.item ? w.item.name.trim() : null; return w; });
+    }
   };
 }
 </script>
@@ -704,7 +1202,8 @@ async function createLive(cfg) {
 (function () {
   "use strict";
   var C = Core, app = document.getElementById("app"), back, me, branch, suppliers = [], packs = {}, form, ctx, ui = {}, saving = false, turn = 0,
-    view = "receive", papers = null, paper = null, basket, ord = {}, orderTurn = 0;
+    view = "receive", papers = null, paper = null, basket, ord = {}, orderTurn = 0,
+    slow, stock = null, cnt = {}, countTurn = 0, waste = null, wst = {}, wasteTurn = 0;
 
   function el(tag, props) {
     var n = document.createElement(tag), kids = Array.prototype.slice.call(arguments, 2);
@@ -731,14 +1230,14 @@ async function createLive(cfg) {
   function fresh() { form = C.newForm(); ctx = { today: C.dubaiToday(), supplier: null, packs: packs, facts: {}, sameDay: [], order: null, orders: [], own: [] }; }
   function fail(e) { app.replaceChildren(el("main", {}, el("div", { class: "card" }, msg("stop", e.message || String(e)), el("button", { onclick: function () { location.reload(); } }, "Try again")))); }
 
-  // ---- the three screens share one frame: title, tabs, basket chip, page, bottom bar
-  var TITLES = { receive: "Goods arrived", order: "Order", papers: "Papers to add" };
+  // ---- the screens share one frame: title, tabs, basket chip, page, bottom bar
+  var TITLES = { receive: "Goods arrived", order: "Order", papers: "Papers to add", count: "Count", waste: "Waste" };
   function frame(kids, bar) {
     function tab(v, text) { return el("button", { class: view === v ? "on" : "", "aria-pressed": String(view === v), onclick: function () { go(v); } }, text); }
     app.replaceChildren(
-      el("header", {}, el("h1", {}, TITLES[view] + " - " + branch), el("button", { onclick: async function () { if (saving || !leavePaper()) return; await back.signOut(); me = null; view = "receive"; signInPage(); } }, "Sign out")),
+      el("header", {}, el("h1", {}, TITLES[view] + " - " + branch), el("button", { onclick: async function () { if (saving || !leavePaper() || !leaveNumbers()) return; slow.end(); try { await back.signOut(); } catch (e) { return stillIn(e); } forget(); me = null; view = "receive"; signInPage(); } }, "Sign out")),
       back.kind === "mock" ? el("div", { class: "practice" }, "Practice copy. Nothing here is sent anywhere.") : "",
-      el("nav", {}, tab("receive", TITLES.receive), tab("order", TITLES.order), tab("papers", TITLES.papers + (papers && papers.length ? " (" + papers.length + ")" : ""))),
+      el("nav", {}, tab("receive", TITLES.receive), tab("order", TITLES.order), tab("papers", TITLES.papers + (papers && papers.length ? " (" + papers.length + ")" : "")), tab("count", TITLES.count), tab("waste", TITLES.waste)),
       el("button", { class: "chip", id: "chip", onclick: function () { go("order"); } }),
       el("main", {}, el("fieldset", { id: "all", disabled: saving }, kids)), bar ? el("div", { class: "bar" }, el("div", {}, bar)) : "");
     chip();
@@ -748,7 +1247,7 @@ async function createLive(cfg) {
   function go(v) {
     if (saving || !leavePaper()) return;
     paper = null; view = v; window.scrollTo(0, 0);
-    if (v === "receive") draw(); else if (v === "order") openOrderScreen(); else openPapers();
+    if (v === "receive") draw(); else if (v === "order") openOrderScreen(); else if (v === "count") openCountTab(); else if (v === "waste") openWaste(); else openPapers();
   }
   function choice(text, on, f) { return el("button", { class: on ? "on" : "", "aria-pressed": String(!!on), onclick: f }, text); }
 
@@ -761,7 +1260,7 @@ async function createLive(cfg) {
         var r = await fetch("mock-data.json"); if (!r.ok) throw new Error("The sample data file is missing. Run make_mock_data.py.");
         back = C.createMock(await r.json()); window.practiceBackend = back;
       }
-      me = await back.session(); if (me) await enter(); else signInPage();
+      slow = newSlow(); me = await back.session(); if (me) await enter(); else signInPage();
     } catch (e) { fail(location.protocol === "file:" ? new Error("Open this page through the small local server. See BUILD-NOTES.md.") : e); }
   }
   function signInPage() {
@@ -781,6 +1280,8 @@ async function createLive(cfg) {
       el("div", { class: "row" }, ["KHD", "MBZ"].map(function (b) { return el("button", { onclick: function () { openBranch(b).catch(fail); } }, b); })))));
   }
   async function openBranch(b) {
+    if (!leaveLost("Change the branch?")) return;
+    clearTimeout(cnt.timer); stock = null; cnt = {}; waste = null; wst = {}; dropMem(); countTurn++; wasteTurn++;
     branch = b; packs = {}; var got = await Promise.all([back.suppliers(b), back.packs()]);
     suppliers = got[0]; got[1].forEach(function (p) { packs[p.pack_id] = p; });
     fresh(); ui = {}; view = "receive"; paper = null; papers = null; ord = { step: "pick" }; basket = C.newOrder();
@@ -1104,7 +1605,7 @@ async function createLive(cfg) {
       basket.lines.length ? null : el("div", { class: "card" }, el("h2", {}, "Which supplier do you order from?"), el("label", { class: "f" }, "Search", el("input", { type: "search", oninput: function (e) { fill(e.target.value); } })), list)]);
   }
   function setQty(p, text) {
-    var i = basket.lines.findIndex(function (l) { return l.pack_id === p.pack_id; }), none = text.trim() === "" || C.parseNum(text, 4) === 0;
+    var i = basket.lines.findIndex(function (l) { return l.pack_id === p.pack_id; }), none = text.trim() === "" || C.parseQty(text) === 0;
     if (none) { if (i >= 0) basket.lines.splice(i, 1); } else if (i >= 0) basket.lines[i].qty = text; else basket.lines.push(C.orderLine(p, ord.facts[p.pack_id], ord.supplier, text));
     keepBasket(); itemsBar();
   }
@@ -1201,6 +1702,294 @@ async function createLive(cfg) {
           el("div", { class: "row" }, el("button", { id: "cancelYes", onclick: function () { act(function () { return back.cancelOrder(o.order_id, ord.reason); }); } }, "Yes, cancel the order"), el("button", { onclick: function () { ord.cancelling = false; drawOrder(); } }, "Keep the order"))]
         : el("button", { class: "link", id: "cancel", onclick: function () { ord.cancelling = true; drawOrder(); document.getElementById("reason").focus(); } }, "Cancel this order")),
       el("button", { style: "width:100%", id: "nextOrder", onclick: function () { ord = { step: "pick" }; openOrderScreen(); window.scrollTo(0, 0); } }, "Back to orders")]);
+  }
+  // ---- count: one draft per branch. Every key press is kept on this phone at once and sent about 2 seconds later.
+  async function loadStock() { var b = branch; if (!stock) { var got = await slow.countItems(); if (b === branch) stock = got; return got; } return stock; }
+  function trouble(e, again) { frame(el("div", { class: "card" }, msg("stop", e.message), el("button", { onclick: again }, "Try again"))); }
+  // mem: sheets the phone could not keep, by the name of their copy. They exist only here until a later attempt works.
+  var mem = {};
+  function copyOf(name, id) { return mem[name] || C.openSheet(localStorage.getItem(name), id); }
+  function dropCopy(name) { delete mem[name]; localStorage.removeItem(name); }
+  // An older copy of such a sheet must not come back later: its old numbers would be sent over newer ones.
+  function dropMem() { Object.keys(mem).forEach(dropCopy); }
+  // Keep a copy on the phone. When that fails, the older copy goes and it is tried once more: an old number must never come back.
+  function keepCopy(name, what) {
+    var text = JSON.stringify(what); try { localStorage.setItem(name, text); return true; } catch (e) {}
+    try { localStorage.removeItem(name); localStorage.setItem(name, text); return true; } catch (e) { return false; }
+  }
+  function keepSheet(c) { c.keepNote = ""; if (keepCopy(c.name, c.sheet)) delete mem[c.name]; else { mem[c.name] = c.sheet; c.keepNote = "The phone cannot keep what you typed. Do not close this page before all is saved."; } }
+  // One write of a count at a time: the next one leaves only when the one before it was answered, refused, failed or cancelled.
+  var line = Promise.resolve();
+  function inLine(work) { var p = line.then(work); line = p.catch(function () {}); return p; }
+  function newSlow() { return C.limited(back, null, null, function () { return me && me.email; }); }
+  // At Sign out: whatever still runs is cancelled, and nothing this person typed stays in memory. Their stored copy stays on the phone.
+  function forget() { slow.end(); slow = newSlow(); line = Promise.resolve(); clearTimeout(cnt.timer); stock = null; cnt = {}; waste = null; wst = {}; dropMem(); countTurn++; wasteTurn++; }
+  // Sign out did not work: the person stays where they were, with new calls for the same person and everything typed.
+  function stillIn(e) {
+    slow = newSlow(); var main = app.querySelector("main");
+    main.replaceChildren.apply(main, [el("div", { id: "stillIn" }, msg("stop", e.message))].concat(Array.from(main.children).filter(function (x) { return x.id !== "stillIn"; }))); window.scrollTo(0, 0); sendNow();
+  }
+  // A page that stayed open over midnight is drawn again when the person comes back to it.
+  var drawnOn = "";
+  function toFront() {
+    if (document.hidden || !me || saving || !drawnOn || drawnOn === C.dubaiToday()) return;
+    if (view === "waste" && document.getElementById("saveWaste")) drawWaste(); else if (view === "count" && (document.getElementById("startBox") || document.getElementById("goOn"))) drawCountHome();
+    else if (view === "count" && document.getElementById("countStops")) drawCheck();
+  }
+  document.addEventListener("visibilitychange", toFront); window.addEventListener("focus", toFront); window.addEventListener("pageshow", toFront);
+  function sheetStart() { return "stock-count:" + back.kind + ":" + me.email + ":" + branch + ":"; }
+  // An open sheet is shown at once, so typing goes on without a connection; the open drafts are looked at behind it.
+  function openCountTab() {
+    if (cnt.step !== "sheet") return openCount(); var c = cnt; drawSheet();
+    slow.openDrafts(branch).then(function (d) { if (d.length > 1 && c === cnt && c.step === "sheet" && view === "count") openCount(); }, function () {});
+  }
+  // Gives back true only when everything was read and the first screen is drawn. again: what "Try again" does instead of this; as a click handler this gets the click there, which is not one.
+  async function openCount(again) {
+    var b = branch, t = ++countTurn, got; cnt.step = "home"; cnt.dayNote = ""; frame(el("div", { class: "card" }, "Loading..."));
+    function stale() { return t !== countTurn || view !== "count"; }
+    try {
+      await sendNow();                                   // never read while a number is still on its way
+      got = await Promise.all([loadStock(), slow.openDrafts(b), slow.recentCounts(b)]); if (stale()) return;
+      var drafts = got[1], d = drafts.length === 1 ? drafts[0] : null;
+      if (!d) cnt = { step: "home", key: cnt.key, date: cnt.date, date_chosen: cnt.date_chosen, confirms: cnt.confirms, problem: cnt.problem, said: cnt.said };
+      else {
+        if (!cnt.sheet || cnt.sheet.count_id !== d.count_id) { var name = sheetStart() + d.count_id; cnt = { step: "home", name: name, branch: b, items: stock, sheet: copyOf(name, d.count_id), problem: cnt.problem }; }
+        var c = cnt; c.draft = d; c.closed = false; c.items = await C.readCount(slow, b, c.sheet, c.items); keepSheet(c); if (stale()) return; stock = c.items; sendNow();
+      }
+    } catch (e) { if (!stale()) trouble(e, typeof again === "function" ? again : openCount); return; }
+    cnt.drafts = drafts; cnt.recent = got[2]; cnt.left = leftBehind(drafts.map(function (x) { return x.count_id; })); drawCountHome(); return true;
+  }
+  // Copies of counts that were closed while this phone still held numbers for them. They are shown, never dropped quietly.
+  function leftBehind(openIds) {
+    var start = sheetStart(), out = [];
+    Array.from(new Set(Object.keys(localStorage).concat(Object.keys(mem)))).forEach(function (k) {
+      if (k.indexOf(start) !== 0) return; var id = +k.slice(start.length); if (openIds.indexOf(id) >= 0) return; var s = copyOf(k, id), ids = Object.keys(s.unsent);
+      if (s.submitted || !ids.length && s.passed) return;                                // waits for the comparison in showCount
+      if (!ids.length) { dropCopy(k); return; }
+      out.push({ key: k, lines: ids.map(function (x) { var i = stock.find(function (y) { return y.item_id === +x; }), sum = i && C.itemSum(i, s.boxes[x]); return (i ? i.name : "Item " + x) + ": " + (sum && sum.counted ? C.amountText(sum.qty, i.base_unit) : "no clear number"); }) }); });
+    return out;
+  }
+  // How many numbers of this person the phone keeps and the server does not have, both branches: every kept count, the open one, and waste lines not saved.
+  function unsaved() {
+    var n = 0, who = back.kind + ":" + me.email + ":", here = wasteName(); if (cnt.sheet && !mem[cnt.name]) n += Object.keys(cnt.sheet.unsent).length; if (waste && !wst.keepNote) n += waste.lines.length;
+    Object.keys(localStorage).forEach(function (k) { var x = null; if (k === cnt.name || mem[k] || waste && k === here) return;
+      if (k.indexOf("stock-count:" + who) === 0) n += Object.keys(C.openSheet(localStorage.getItem(k), +k.split(":").pop()).unsent).length;
+      else if (k.indexOf("waste-entry:" + who) === 0) { try { x = JSON.parse(localStorage.getItem(k)); } catch (e) {} n += x && x.lines ? x.lines.length : 0; } });
+    return n;
+  }
+  // This phone submitted the count and has not compared it with the stored lines yet.
+  function waits(s) { return s.passed && !Object.keys(s.unsent).length; }
+  // Numbers of one count that are only on this phone.
+  function onlyHere(id) { return Object.keys(copyOf(sheetStart() + id, id).unsent).length; }
+  // What the phone could not keep is lost by leaving, and is asked for in those words.
+  function leaveLost(leave) {
+    var n = Object.keys(mem).reduce(function (a, k) { return a + Object.keys(mem[k].unsent).length; }, 0);
+    return (!n || confirm(C.lostText(n, leave))) && (!(waste && waste.lines.length && wst.keepNote) || confirm(C.lostWasteText(leave)));
+  }
+  function leaveNumbers() { if (!leaveLost("Sign out?")) return false; var n = unsaved(); return !n || confirm(C.unsavedText(n)); }
+  function drawCountHome() {
+    Object.keys(cnt.confirms || {}).forEach(function (k) { if (k.indexOf("again:") === 0) delete cnt.confirms[k]; });      // never shown already ticked
+    var d = cnt.draft, today = C.dubaiToday(), kids = [cnt.said ? msg("note", cnt.said) : null, cnt.problem ? msg("stop", cnt.problem) : null]; drawnOn = today; if (!cnt.date_chosen) cnt.date = today; cnt.confirms = cnt.confirms || {};
+    (cnt.left || []).forEach(function (x) { kids.push(el("div", { class: "msg ask" }, C.closedText(x.lines.length), x.lines.map(function (t) { return el("div", {}, t); }),
+      el("button", { class: "link", onclick: function () { if (!confirm("Forget these numbers?")) return; dropCopy(x.key); cnt.left = cnt.left.filter(function (y) { return y !== x; }); drawCountHome(); } }, "Forget them"))); });
+    if (cnt.drafts.length > 1) kids.push(el("div", { class: "card", id: "drafts" }, msg("stop", C.TWO_OPEN), cnt.drafts.map(function (x) { var here = onlyHere(x.count_id); return el("div", { class: "item" }, el("b", {}, C.dateText(x.count_date)), el("div", {}, "Started by " + x.created_by + ". Items with a number: " + x.counted + "."), here ? el("div", {}, "On this phone, not saved: " + here) : null,
+      el("button", { class: "link", id: "discard" + x.count_id, onclick: function () { discardCount(x, "discard" + x.count_id, x.counted, onlyHere(x.count_id)); } }, "Discard this one")); })));
+    else if (d) kids.push(el("div", { class: "card" }, el("h2", {}, "A count is open"), d.count_date !== today ? el("div", { id: "oldDraft" }, el("p", {}, C.dateText(d.count_date) + "."), msg("ask", "This count was started for " + C.dateText(d.count_date) + ", not today. To finish it, press \"Go on\". Discard it only if it was started by mistake. To count another day, stop here and call the owner.")) : null, el("p", {}, (d.count_date !== today ? "" : C.dateText(d.count_date) + ". ") + "Items counted so far: " + C.checkCount(cnt.sheet, cnt.items, { orders: [] }).counted + " of " + C.sheetItems(cnt.sheet, cnt.items).length + "."),
+      el("button", { class: "main", id: "goOn", style: "width:100%", onclick: function () { cnt.step = "sheet"; cnt.said = cnt.problem = ""; window.scrollTo(0, 0); drawSheet(); } }, "Go on"), el("button", { class: "link", id: "discardCount", onclick: function () { discardCount(d, "discardCount", C.checkCount(cnt.sheet, cnt.items, { orders: [] }).counted, 0, C.redStored(cnt.sheet, cnt.items)); } }, "Discard this draft")));
+    else kids.push(el("div", { class: "card" }, el("h2", {}, "Start a count"), el("label", { class: "f" }, "Date of the count", el("input", { type: "date", id: "countDate", max: today, min: C.addDays(today, -C.BACK_DAYS), value: cnt.date, onchange: function (e) { cnt.date = e.target.value; cnt.date_chosen = true; cnt.confirms = {}; drawStart(); } })),
+      el("div", { id: "startBox" })));
+    kids.push(el("div", { class: "card" }, el("h2", {}, "Last counts"), cnt.recent.length ? el("div", { class: "list" }, cnt.recent.map(function (c) { var s = C.countSummary(c.lines);
+      return el("button", { onclick: function () { showCount(c.count_id); } }, el("b", {}, C.dateText(c.count_date)), el("br"), "Items counted: " + s.counted + ". Value: AED " + C.money(s.total) + (s.noPrice.length ? " (" + s.noPrice.length + " without a price)" : ""), waits(copyOf(sheetStart() + c.count_id, c.count_id)) ? " Not compared yet. Open it." : null); })) : el("p", { class: "soft" }, "No finished count yet.")));
+    frame(kids); drawStart();
+  }
+  // The question for a day that is not today, and the button that says the day.
+  function drawStart() {
+    var box = document.getElementById("startBox"), today = C.dubaiToday(), asks = [C.startAsk(cnt.date, today, cnt.confirms), C.againAsk(cnt.date, today, cnt.recent, cnt.confirms)].filter(Boolean); if (!box) return;
+    box.replaceChildren.apply(box, asks.map(function (a) { return askBox(a, cnt.confirms, drawStart); }).concat([el("button", { class: "main", id: "startCount", style: "width:100%", onclick: startCount }, cnt.date ? "Start the count for " + C.dateText(cnt.date) : "Start the count")]));
+  }
+  async function startCount() {
+    if (saving) return; cnt.problem = ""; if (!cnt.date_chosen && cnt.date !== C.dubaiToday()) { cnt.problem = "It is a new day. Look at the date, then start."; return drawCountHome(); }
+    var chosen = cnt.date, r = null, ask = C.startAsk(cnt.date, C.dubaiToday(), cnt.confirms), again = C.againAsk(cnt.date, C.dubaiToday(), cnt.recent, cnt.confirms); cnt.key = cnt.key || C.uuid(); var key = cnt.key; busy("startCount", true, "Starting...");
+    try { r = await C.startCount(slow, branch, cnt.date, cnt.key, !!ask && ask.done, !!again && again.done); } catch (e) { cnt.problem = e.message; if (e.recent) cnt.recent = e.recent; if (e.newKey) cnt.key = null; }
+    saving = false; if (!r) return drawCountHome();
+    cnt = {}; await land();
+    async function land() {                              // also what "Try again" does when the read after this start failed
+      var read = await openCount(land); if (read && cnt.sheet && view === "count") { cnt.step = "sheet"; if (cnt.draft.count_date !== chosen) cnt.dayNote = "A count dated " + C.dateText(cnt.draft.count_date) + " is already open. You are in that count. To count another day, stop here and call the owner.";
+      else if ((r.already || cnt.draft.count_id !== r.count.count_id) && cnt.draft.client_key !== key) cnt.dayNote = "A count for this day is already open. You are in that count.";      // not opened by a start of this phone, as far as the page can tell
+      window.scrollTo(0, 0); drawSheet(); } }
+  }
+  // n: items counted, as this screen shows them; here: numbers only on this phone (asked for in the list of two drafts, where n is the server's and holds every stored number); red: items with a red box and a stored number
+  async function discardCount(d, button, n, here, red) {
+    if (saving || !confirm(C.discardText(d.count_date, n, here, red))) return; var id = d.count_id, c = cnt, b = branch, said = "", problem = ""; clearTimeout(c.timer); busy(button, true, "Discarding...");
+    await inLine(async function () { try { await slow.discardCount(b, id); said = "The draft was discarded."; } catch (e) {      // read the count before anything else is sent, and say what is true
+      try { var now = await slow.getCount(b, id); if (now.status === "discarded") said = "The draft was discarded."; else problem = now.status === "draft" ? C.noAnswer(e) ? C.DISCARD_UNKNOWN : "Not discarded. " + e.message : "Not discarded. This count is already submitted."; }
+      catch (e2) { problem = C.DISCARD_UNKNOWN; } } });
+    saving = false; if (said) { dropCopy(sheetStart() + id); cnt = { said: said }; } else c.problem = problem;
+    openCount();
+  }
+  // One write at a time (inLine), and at the 20-second limit the request itself is cancelled, not only the waiting. So a request that never
+  // reached the server cannot arrive later. One that had reached it before can still be carried out there after
+  // a newer one. The page cannot take it back; the next read finds it and asks about the replaced number (A26).
+  function sendNow() {
+    var c = cnt; clearTimeout(c.timer); if (!c.sheet || c.closed) return Promise.resolve(); if (c.sending) { c.again = true; return c.sending; }
+    if (!C.sendable(c.sheet, c.items)) { showStatus(); return Promise.resolve(); }
+    var via = slow;                                      // the sign-in these numbers belong to; it is ended at Sign out
+    c.sending = inLine(async function () {
+      if (c !== cnt) return;
+      try { do { c.again = false; c.sendProblem = ""; await C.sendCount(via, c.branch, c.sheet, c.items); keepSheet(c); } while (c.again); } catch (e) { c.sendProblem = e.message; c.closed = e.closed; }
+      c.sending = null; if (c === cnt) { if (c.step === "check" && document.getElementById("countStops")) refreshCheck(); else showStatus(); } });
+    showStatus(); return c.sending;
+  }
+  window.addEventListener("online", function () { if (me && cnt.sheet) sendNow(); });
+  function showStatus() {
+    var box = document.getElementById("countStatus"), c = cnt; if (!box || !c.sheet) return; var left = Object.keys(c.sheet.unsent).length;
+    if (c.closed) return box.replaceChildren(msg("stop", C.closedText(left)), el("button", { class: "link", id: "closedBack", onclick: openCount }, "Back to counts"));
+    box.replaceChildren(el("div", { class: "row between" }, el("span", { role: "status" }, C.countStatus(c.sheet, !!c.sending, c.items)), C.sendable(c.sheet, c.items) && !c.sending ? el("button", { class: "link", id: "again", onclick: function () { sendNow(); } }, "Try again") : ""),
+      c.sendProblem && left ? msg("stop", c.sendProblem + " What you typed is kept on this phone.") : "", c.keepNote ? msg("ask", c.keepNote) : "");
+  }
+  function drawSheet(atRed) {
+    var c = cnt, search = "", filter = "all", rows = [], heads = [], old = "no longer in use";
+    function itemRow(i) {
+      var inputs = {}, sum = el("div", { class: "soft num" }), other = el("div", { class: "num" }), err = el("div"), box = c.sheet.boxes[i.item_id] || { base: "", packs: {} };
+      function input(key, label, text, note) {
+        return el("label", { class: "f" }, label, note ? el("span", {}, note) : null, inputs[key] = el("input", { value: text || "", inputMode: key === "base" && i.base_unit === "pc" ? "numeric" : "decimal", autocomplete: "off", "aria-label": i.name + ", " + label + (note ? ", " + note : ""),
+          oninput: function (e) { if (!C.setBox(c.sheet, i.item_id, key, e.target.value)) return; keepSheet(c); show(); showStatus(); clearTimeout(c.timer); c.timer = setTimeout(function () { if (c === cnt) sendNow(); }, 2000); },
+          onblur: function () { if (c === cnt && c.sheet.unsent[i.item_id]) sendNow(); } }));
+      }
+      function show() {
+        var s = C.itemSum(i, c.sheet.boxes[i.item_id]), k = Object.keys(s.errors);
+        Object.keys(inputs).forEach(function (x) { inputs[x].classList.toggle("bad", !!s.errors[x]); inputs[x].setAttribute("aria-invalid", String(!!s.errors[x])); });
+        var r = C.replacedNow(c.sheet, i.item_id, i); other.textContent = !r ? "" : "stored " + r.stored + (r.here === "not counted" ? ", here " : ", you typed ") + r.here;
+        sum.textContent = s.counted && s.usedPack ? "= " + C.amountText(s.qty, i.base_unit) : ""; err.replaceChildren(k.length ? msg("stop", s.errors[k[0]]) : "");
+      }
+      var node = el("div", { class: "item" }, el("b", {}, i.name), i.active === false ? el("div", { class: "soft" }, old) : null, el("div", { class: "grid boxes" }, input("base", C.unitName(i.base_unit), box.base), C.sheetPacks(i, box).map(function (p) { return input(p.pack_id, p.pack_name + (p.active === false ? " (" + old + ")" : ""), box.packs[p.pack_id], "1 = " + C.amountText(p.base_qty, i.base_unit)); })), sum, other, err);
+      show(); rows.push({ item: i, node: node }); return node;
+    }
+    function apply() {
+      rows.forEach(function (r) { r.node.hidden = !(r.item.name.toLowerCase().includes(search) && (filter === "all" || C.itemSum(r.item, c.sheet.boxes[r.item.item_id]).counted === (filter === "counted"))); });
+      heads.forEach(function (h) { h.node.hidden = !rows.some(function (r) { return r.item.category === h.name && !r.node.hidden; }); });
+      none.hidden = rows.some(function (r) { return !r.node.hidden; });
+      filters.replaceChildren.apply(filters, [["all", "All"], ["open", "Not counted yet"], ["counted", "Counted"]].map(function (f) { return choice(f[1], filter === f[0], function () { filter = f[0]; apply(); }); }));
+    }
+    var filters = el("div", { class: "row" }), none = msg("note", "No item here."), groups = C.groupItems(C.sheetItems(c.sheet, c.items)).map(function (g) { var n = el("div", { class: "card" }, el("h2", {}, g.name), g.items.map(itemRow)); heads.push({ name: g.name, node: n }); return n; });
+    frame([c.dayNote ? msg("ask", c.dayNote) : null, el("div", { class: "card" }, el("div", { class: "row between" }, el("b", {}, "Count of " + C.dateText(c.draft.count_date)), el("button", { class: "link", id: "closeSheet", onclick: function () { openCount(); } }, "Close")),
+      el("p", { class: "soft" }, "Cooked and half-finished food is not on this sheet."), el("p", { class: "soft" }, "Leave a box empty if you did not count. Type 0 if there is none."),
+      el("label", { class: "f" }, "Search", el("input", { type: "search", autocomplete: "off", oninput: function (e) { search = e.target.value.trim().toLowerCase(); apply(); } })), filters), none, groups],
+      [el("div", { id: "countStatus" }), el("button", { class: "main", id: "check", onclick: openCheck }, "Check and finish")]);
+    apply(); showStatus();
+    var red = atRed && document.querySelector("input.bad"); if (red) { red.scrollIntoView({ block: "center" }); red.focus(); }
+  }
+  async function openCheck() {
+    var c = cnt, t = ++countTurn; c.step = "check"; c.tried = false; c.problem = ""; c.orders = null; c.count = 0; window.scrollTo(0, 0); frame(el("div", { class: "card" }, "Checking..."));
+    try {
+      await sendNow(); c.items = await C.readCount(slow, c.branch, c.sheet, c.items); keepSheet(c);
+      if (Object.keys(c.sheet.unsent).length) await sendNow();
+      var d = await slow.openDrafts(c.branch); c.count = d.length; c.draft = d.find(function (x) { return x.count_id === c.sheet.count_id; }) || c.draft; c.orders = await slow.waitingOrders(c.branch);
+    } catch (e) { c.problem = e.message; }
+    if (t !== countTurn || c !== cnt || view !== "count") return; if (c.count > 1) openCount(); else drawCheck();
+  }
+  function checkNow() { return C.checkCount(cnt.sheet, cnt.items, { orders: cnt.orders, drafts: cnt.count, goodsDraft: touched() ? form.client_key : "", day: cnt.draft.count_date }); }
+  function drawCheck() {
+    drawnOn = C.dubaiToday(); var c = cnt, r = checkNow(), what = el("div", { class: "card" }, el("h2", {}, "Count of " + C.dateText(c.draft.count_date)), el("b", {}, "Check and finish"), el("p", {}, "Counted: " + r.counted + ", of these zero: " + r.zero + ". Not counted: " + r.notCounted + "."));
+    if (r.notCounted) what.append(el("details", { id: "openItems" }, el("summary", { style: "padding:8px 0" }, "Show what is not counted"), r.open.map(function (g) { return el("p", { style: "margin:6px 0" }, el("b", {}, g.name + ": "), g.items.map(function (i) { return i.name; }).join(", ")); })));
+    function pick(v) { return function () { c.sheet.uncounted = v; keepSheet(c); refreshCheck(); }; }
+    frame([what, el("div", { id: "countAsks" }, r.asks.map(function (a) { return askBox(a, c.sheet.confirms, function () { keepSheet(c); refreshCheck(); }); })),
+      r.notCounted ? el("div", { class: "card" }, el("p", { style: "margin-top:0" }, "The " + r.notCounted + (r.notCounted === 1 ? " item" : " items") + " I did not count:"), el("div", { class: "row", id: "openChoice" }, choice("are left open", false, pick("open")), choice("are zero", false, pick("zero")))) : null,
+      el("div", { id: "countStops" }), el("div", { class: "submitbar" }, el("div", { id: "countStatus" }), el("div", {}, "Make sure no other phone is still typing this count."), el("div", {}, "After this the count cannot be changed here."), el("button", { class: "main", id: "submitCount", onclick: submitCount }, "Submit"))],
+      el("button", { style: "width:100%", id: "backSheet", onclick: function () { if (saving) return; c.step = "sheet"; window.scrollTo(0, 0); drawSheet(true); } }, "Back to the sheet"));
+    refreshCheck();
+  }
+  function refreshCheck() {
+    var r = checkNow(), box = document.getElementById("countStops"), b = document.querySelectorAll("#openChoice button");
+    ["open", "zero"].forEach(function (v, i) { if (b[i]) { b[i].className = cnt.sheet.uncounted === v ? "on" : ""; b[i].setAttribute("aria-pressed", String(cnt.sheet.uncounted === v)); } });
+    box.replaceChildren.apply(box, [cnt.problem ? el("div", {}, msg("stop", cnt.problem), el("button", { id: "lookAgain", onclick: openCheck }, "Look again")) : null].concat((cnt.tried ? r.stops : r.redText ? [r.redText] : []).map(function (t) { return msg("stop", t); })).filter(Boolean));
+    showStatus(); return r;
+  }
+  async function submitCount() {
+    if (saving) return; var c = cnt, done = null, gone = "", r; c.tried = true; c.problem = "";
+    if (c.sending) { busy("submitCount", true, "Submitting..."); await c.sending; busy("submitCount", false, "Submit"); if (c !== cnt) return; }      // first let a running send end, then look
+    if (drawnOn !== C.dubaiToday()) drawCheck();         // a screen left open over midnight has no question about the day yet
+    r = refreshCheck(); if (!r.canSubmit) return document.getElementById("countStops").scrollIntoView({ block: "center" });
+    busy("submitCount", true, "Submitting...");
+    try { done = await inLine(function () { return C.submitCount(slow, c.branch, c.sheet, c.items, { orders: c.orders, drafts: c.count, goodsDraft: touched() ? form.client_key : "" }); }); } catch (e) { if (e.submitted) { gone = e.message; c.sheet.submitted = true; } else if (e.closed) c.closed = e.closed; else c.problem = e.message + (e.unknown ? "" : " Your numbers are still on this phone."); keepSheet(c); }
+    busy("submitCount", false, "Submit");
+    if (gone) { cnt = { step: "home" }; return frame([msg("note", gone), el("button", { style: "width:100%", id: "afterSubmit", onclick: openCount }, "Back to counts")]); }
+    if (!done) { refreshCheck(); return document.getElementById("countStops").scrollIntoView({ block: "center" }); }
+    dropCopy(c.name); cnt = { step: "summary" }; window.scrollTo(0, 0); drawSummary(done.count, done.lines, done.already ? "This count was already submitted." : "The count is submitted by " + me.email + ".", done.changed);
+  }
+  async function showCount(id) {
+    var t = ++countTurn; frame(el("div", { class: "card" }, "Loading..."));
+    try { var got = await Promise.all([slow.getCount(branch, id), slow.countLines(branch, id), loadStock()]); if (t !== countTurn || view !== "count") return;
+      // this phone submitted it and has not compared yet: now is the first read
+      var name = sheetStart() + id, s = copyOf(name, id), now = waits(s) && got[0].status === "submitted"; window.scrollTo(0, 0); drawSummary(got[0], got[1], "", now ? C.changedLines(got[1], s, C.withStrange(got[2], got[1])) : []); if (now || s.submitted) dropCopy(name); }
+    catch (e) { if (t === countTurn && view === "count") trouble(e, function () { showCount(id); }); }
+  }
+  function drawSummary(c, lines, said, changed) {      // read-only: no box to type in
+    var s = C.countSummary(lines);
+    frame([said ? msg("note", said) : null,
+      changed && changed.length ? el("div", { class: "msg stop", id: "changed" }, "The count is submitted, but " + changed.length + (changed.length === 1 ? " number was" : " numbers were") + " changed from another phone at the last moment:", changed.map(function (x) { return el("div", {}, x.name + ": on this screen " + x.here + ", stored " + x.stored); }), "Tell the owner.") : null,
+      el("div", { class: "card", id: "summary" }, el("h2", {}, "Count of " + C.dateText(c.count_date)), el("p", {}, "Started by " + c.created_by + ". Submitted " + C.dateText(C.dayOf(c.submitted_at)) + "."),
+        el("p", {}, "Counted: " + s.counted + ", of these zero: " + s.zero + ". Not counted: " + s.notCounted + (s.notCounted ? c.uncounted_is_zero ? " (taken as zero)." : " (left open)." : "."))),
+      el("div", { class: "card num" }, el("h2", {}, "Value"), s.categories.map(function (g) { return el("div", { class: "row between" }, el("span", {}, g.name), el("span", {}, "AED " + C.money(g.value))); }), el("div", { class: "item row between" }, el("b", {}, "Total"), el("b", {}, "AED " + C.money(s.total)))),
+      s.noPrice.length ? el("div", { class: "card", id: "noPrice" }, el("h2", {}, "No price known: " + s.noPrice.length + (s.noPrice.length === 1 ? " item" : " items")), el("p", { class: "soft" }, "These are not in the value above."), s.noPrice.map(function (x) { return el("div", {}, x.name + ", " + x.text); })) : null,
+      el("button", { style: "width:100%", onclick: function () { cnt = {}; openCount(); } }, "Back to counts")]);
+  }
+
+  // ---- waste: one entry with one type and up to 10 lines. The form stays on this phone until it is stored and read back.
+  function wasteName() { return "waste-entry:" + back.kind + ":" + me.email + ":" + branch; }
+  function keepWaste() { wst.keepNote = ""; if (!waste.lines.length && !waste.remarks && !waste.waste_type) localStorage.removeItem(wasteName()); else if (!keepCopy(wasteName(), waste)) { wst.keepNote = "The phone cannot keep what you typed. Do not close this page before saving."; } }
+  async function openWaste() {
+    var t = ++wasteTurn;
+    if (!waste) { waste = C.newWaste(); try { var k = JSON.parse(localStorage.getItem(wasteName())); if (k && k.entry_ref && k.lines) waste = Object.assign(waste, k); } catch (e) {} }
+    frame(el("div", { class: "card" }, "Loading..."));
+    try { await loadStock(); await readWaste(); } catch (e) { if (t === wasteTurn && view === "waste") trouble(e, openWaste); return; }
+    if (t === wasteTurn && view === "waste") drawWaste();
+  }
+  async function readWaste() { var b = branch, got = await slow.wasteList(b, C.dubaiToday(-C.WASTE_DAYS)); if (b === branch) wst.recent = got; }
+  // A form without a line whose date the person did not change carries today's date.
+  function wasteDay() { if (!waste.lines.length && !waste.date_chosen && !waste.unknown) waste.waste_date = C.dubaiToday(); }
+  function drawWaste() {
+    drawnOn = C.dubaiToday(); var today = C.dubaiToday(), shut = !!waste.unknown, sel = el("select", { id: "wasteType", disabled: shut, onchange: function (e) { waste.waste_type = e.target.value; keepWaste(); refreshWaste(); } }, el("option", { value: "" }, "Choose"), C.WASTE_TYPES.map(function (t) { return el("option", { value: t }, t); })); sel.value = waste.waste_type;
+    frame([wst.said ? msg("note", wst.said) : null, el("div", { class: "card" }, el("h2", {}, "What was wasted?"),
+        el("label", { class: "f" }, "Date", el("input", { type: "date", id: "wasteDate", disabled: shut, max: today, min: C.addDays(today, -C.BACK_DAYS), value: waste.waste_date, onchange: function (e) { waste.waste_date = e.target.value; waste.date_chosen = true; keepWaste(); refreshWaste(); } })),
+        el("label", { class: "f" }, "Type (one for all lines)", sel),
+        waste.lines.map(function (l, i) {
+          return el("div", { class: "item" }, el("b", {}, l.name), el("div", { class: "row", style: "margin-top:6px" }, el("input", { style: "flex:1;width:auto;min-width:0", disabled: shut, value: l.qty, inputMode: l.unit === "pc" ? "numeric" : "decimal", autocomplete: "off", "aria-label": "Quantity of " + l.name + ", " + C.unitName(l.unit), oninput: function (e) { l.qty = e.target.value; keepWaste(); refreshWaste(); } }), el("b", { style: "width:28px" }, C.unitName(l.unit)),
+            shut ? null : el("button", { class: "link", onclick: function () { waste.lines.splice(i, 1); keepWaste(); drawWaste(); } }, "Remove")), el("div", { id: "wl" + i })); }),
+        shut ? null : wst.adding ? wasteFind() : waste.lines.length < C.WASTE_LINES ? el("button", { id: "addWaste", onclick: function () { wst.adding = true; wst.said = ""; drawWaste(); document.getElementById("wfind").focus(); } }, "Add a line") : msg("note", "This entry is full. Save the rest as a second entry."),
+        el("label", { class: "f", style: "margin-top:12px" }, "Remarks (you can leave it empty)", el("input", { id: "wasteRemarks", disabled: shut, value: waste.remarks, maxLength: C.REMARKS_LENGTH, autocomplete: "off", oninput: function (e) { waste.remarks = e.target.value; keepWaste(); } })),
+        el("div", { id: "wasteStops" }), el("button", { class: "main", id: "saveWaste", style: "width:100%", onclick: saveWaste }, shut ? "Save again" : "Save"), el("p", { class: "soft" }, "Check before you save. A saved line cannot be removed here; tell the owner."),
+        waste.lines.length ? el("button", { class: "link", id: "clearWaste", onclick: function () { if (saving || !confirm(waste.unknown ? C.CLEAR_UNKNOWN : "Clear this form? What you typed will be lost.")) return; waste = C.newWaste(); wst = { recent: wst.recent }; keepWaste(); drawWaste(); } }, "Clear the form") : null),
+      el("div", { class: "card" }, el("h2", {}, "Last " + C.WASTE_DAYS + " days"), wst.listNote ? msg("ask", wst.listNote) : null, wst.recent.length ? C.groupWaste(wst.recent).map(function (g) { return el("div", { class: "item" }, el("b", {}, C.dateText(g.waste_date) + ", " + g.waste_type), g.lines.map(function (x) { return el("div", {}, x); }), g.remarks ? el("div", { class: "soft" }, g.remarks) : null); }) : el("p", { class: "soft" }, "Nothing was entered."))]);
+    refreshWaste();
+  }
+  function wasteFind() {
+    var list = el("div", { class: "list" });
+    function add(what) { var same = waste.lines.findIndex(function (l) { return l.name === what.name && l.unit === what.unit && l.item_id === what.item_id; }); if (same < 0) { wasteDay(); waste.lines.push(C.wasteLine(what)); same = waste.lines.length - 1; }
+      wst.adding = false; keepWaste(); drawWaste(); document.getElementById("wl" + same).parentNode.querySelector("input").focus(); }
+    function fill(q) {
+      var r = C.wasteChoices(q, stock), typed = q.trim().replace(/\s+/g, " ");
+      list.replaceChildren.apply(list, r.found.slice(0, 25).map(function (x) { return el("button", { onclick: function () { add(x); } }, x.label); }));
+      if (r.found.length > 25) list.append(el("p", { class: "soft" }, (r.found.length - 25) + " more. Type more letters."));
+      if (r.isNew) list.append(el("div", { class: "msg note" }, "Not in the list? Add \"" + typed + "\" as cooked food, counted in:", el("div", { class: "row", style: "margin-top:6px" }, ["pc", "g", "ml"].map(function (u) { return el("button", { style: "width:auto", onclick: function () { add({ name: typed, unit: u, item_id: null }); } }, C.unitName(u)); }))));
+    }
+    fill("");
+    return el("div", {}, el("label", { class: "f" }, "Find the food or the item", el("input", { id: "wfind", type: "search", autocomplete: "off", maxLength: 80, oninput: function (e) { fill(e.target.value); } })), list, el("button", { onclick: function () { wst.adding = false; drawWaste(); } }, "Close list"));
+  }
+  function refreshWaste() {
+    wasteDay(); document.getElementById("wasteDate").value = waste.waste_date;
+    var r = C.checkWaste(waste, C.dubaiToday()), box = document.getElementById("wasteStops");
+    r.lineMsgs.forEach(function (t, i) { document.getElementById("wl" + i).replaceChildren(t && (wst.tried || waste.lines[i].qty.trim()) ? msg("stop", t) : ""); });
+    box.replaceChildren.apply(box, [wst.problem || waste.unknown && !saving ? msg("stop", wst.problem || C.NOT_KNOWN) : null, wst.keepNote ? msg("ask", wst.keepNote) : null].concat(waste.unknown ? [] : r.asks.map(function (a) { return askBox(a, waste.confirms, function () { keepWaste(); refreshWaste(); }); }), wst.tried && !waste.unknown ? r.stops.map(function (t) { return msg("stop", t); }) : []).filter(Boolean)); return r;
+  }
+  async function saveWaste() {
+    if (saving) return; wst.tried = true; wst.problem = wst.said = ""; if (!waste.unknown && !refreshWaste().canSave) return document.getElementById("wasteStops").scrollIntoView({ block: "center" });
+    var n = 0, problem = ""; busy("saveWaste", true, "Saving...");
+    try { n = await C.saveWaste(slow, branch, waste, stock, keepWaste); } catch (e) { problem = C.wasteProblem(e); }
+    wst.listNote = ""; try { await readWaste(); } catch (e) { wst.listNote = "This list could not be read again just now."; }
+    busy("saveWaste", false, "Save");
+    if (n) { waste = C.newWaste(); keepWaste(); wst = { said: "Saved: " + n + (n === 1 ? " line" : " lines"), recent: wst.recent, listNote: wst.listNote }; window.scrollTo(0, 0); return drawWaste(); }
+    wst.problem = problem; drawWaste(); document.getElementById("wasteStops").scrollIntoView({ block: "center" });
   }
   start();
 })();
